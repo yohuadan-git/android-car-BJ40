@@ -1,0 +1,4 @@
+interface:
+  display_name: "省 Token 开发"
+  short_description: "按当前模型可用窗口自动同步 70% 压缩阈值，精简日志并衔接长任务"
+  default_prompt: "用 $token-saver 核对本项目的自动压缩阈值并整理当前进度和下一步。"

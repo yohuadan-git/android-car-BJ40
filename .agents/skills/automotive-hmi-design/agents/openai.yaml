@@ -1,0 +1,4 @@
+interface:
+  display_name: "BJ40 车机界面设计"
+  short_description: "设计与审查华阳超宽屏桌面、音乐页和原生 View 触控布局"
+  default_prompt: "使用 $automotive-hmi-design 审查音乐页在 1740×720 窗口中的可读性和触控冲突。"

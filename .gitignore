@@ -1,0 +1,39 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Keep device diagnostics local, including alternate spellings.
+adb_result
+adb_result.*
+adb-result
+adb-result.*
+
+# Local project state, module outputs and signing material
+/.idea/
+/.kotlin/
+/.air/
+**/build/
+*.jks
+*.keystore
+*.p12
+*.pem
+*.apk
+*.aab
+keystore.properties
+
+# Local design archives, photos and working documents
+/vibe_images/
+/docs/*
+!/docs/*.md

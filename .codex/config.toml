@@ -1,0 +1,3 @@
+# token-saver 根据当前会话的 model_context_window 自动同步 70% 阈值。
+model_auto_compact_token_limit = 579880
+model_auto_compact_token_limit_scope = "total"

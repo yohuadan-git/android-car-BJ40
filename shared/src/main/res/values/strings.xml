@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="car_message">你好，车载应用！</string>
+    <string name="car_screen_title">车载应用</string>
+
+    <!--
+        格式为“SHA-256 证书摘要,宿主包名”。AAOS 系统 UID 或持有
+        TEMPLATE_RENDERER 权限的宿主无需列入；新增第三方生产宿主时必须添加其签名。
+    -->
+    <string-array name="allowed_hosts" />
+</resources>

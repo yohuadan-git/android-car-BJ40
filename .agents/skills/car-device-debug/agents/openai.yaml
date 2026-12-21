@@ -1,0 +1,4 @@
+interface:
+  display_name: "BJ40 车机调试"
+  short_description: "通过 ADB 复现桌面问题，采集性能数据并安排驻车回归验证"
+  default_prompt: "使用 $car-device-debug 排查车机唤醒后桌面卡顿，区分已有证据和待实车验证项。"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "BJ40 桌面开发"
+  short_description: "实现 Android 9 桌面切页、媒体、应用抽屉与仪表诊断逻辑"
+  default_prompt: "使用 $android-car-launcher 检查切换到音乐页再返回经典页时的订阅和状态恢复。"

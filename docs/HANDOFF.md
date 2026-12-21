@@ -29,7 +29,7 @@ GitHub 的 main 分支保存源码、测试与开发文档。ADB 原始记录、
 | --- | --- | --- |
 | 桌面 | 左滑进音乐页、右滑回经典页，保存选择。旧 DRIVING_DASHBOARD 迁移至 MUSIC，未知值或开关关闭回经典页 | MainActivity、SwipePageContainer、LayoutModeStore |
 | 布局与应用 | 三栏顺序、日夜与壁纸、配置导入导出、收藏最多 6 项、固定应用、第三方抽屉及 Android 设置例外 | DesktopProfile、WallpaperStore、FavoritesStore、PinnedApps、LauncherAppRepository |
-| 音乐 | 音源选择、播放控制、进度、歌词、队列、波形和 8 个主题。可用数据受播放器会话和权限影响 | MusicPage、MusicTheme、MusicRouting、SessionLyrics、MediaProgress、PlayerWaveform |
+| 音乐 | 音源选择、播放控制、进度、歌词、队列、波形和 7 个可选主题。可用数据受播放器会话和权限影响 | MusicPage、MusicTheme、MusicRouting、SessionLyrics、MediaProgress、PlayerWaveform |
 | 音乐岛 | 收起和展开时支持长歌词滚动，可按前台应用显示或隐藏，可分别保存昼夜皮肤。保留拖动、缩放、锁定、吸附和触摸穿透 | MusicIsland、IslandWindow、IslandSettings、IslandVisibility、OutputMixVisualizer |
 | 导航与诊断 | 点击打开外部高德，被动解析引导，失效时恢复静态卡片。仪表诊断只保存本次会话观测 | SystemShortcutManager、AmapMonitor、AmapGuide、MeterPanel |
 | AAOS | automotive 经 CarAppActivity 加载 shared 的基础 MessageTemplate。mobile 独立运行 | MyCarAppService → MyCarAppSession → MyCarAppScreen |

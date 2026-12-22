@@ -48,13 +48,15 @@ internal data class IslandStyle(
     val daySkin: IslandSkin = IslandSkin.TRAIL,
     val nightSkin: IslandSkin = IslandSkin.NIGHT
 ) {
-    fun skinAt(hour: Int): IslandSkin = when {
+    fun skinAt(hour: Int, lighting: Lighting = Lighting.AUTO): IslandSkin = when {
         !automatic -> skin
-        hour in 7..18 -> daySkin
-        else -> nightSkin
+        lighting.isNight(hour) -> nightSkin
+        else -> daySkin
     }
 
-    fun active(): IslandStyle = copy(skin = skinAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)))
+    fun active(lighting: Lighting): IslandStyle = copy(
+        skin = skinAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), lighting)
+    )
 }
 
 internal data class IslandBounds(val left: Int, val top: Int, val width: Int, val height: Int)

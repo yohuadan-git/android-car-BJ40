@@ -1,0 +1,62 @@
+<resources>
+    <item name="center_back" type="id" />
+    <item name="center_music" type="id" />
+    <item name="center_general" type="id" />
+    <item name="center_about" type="id" />
+    <item name="center_permissions" type="id" />
+    <item name="center_more" type="id" />
+    <item name="center_reset" type="id" />
+    <item name="island_customize" type="id" />
+    <string name="center_title">设置中心</string>
+    <string name="center_hint">修改自动保存 · 导入、重置和常用应用选择需确认</string>
+    <string name="center_back">‹　返回　/　%1$s</string>
+    <string name="center_custom">%1$s · 自定义</string>
+    <string name="center_arrow">›</string>
+    <string name="center_desktop">桌面</string>
+    <string name="center_music">音乐</string>
+    <string name="center_general">通用</string>
+    <string name="center_about">关于</string>
+    <string name="center_car">车模</string>
+    <string name="center_quick">快捷</string>
+    <string name="center_more">更多设置</string>
+    <string name="center_count">已固定 %1$d / %2$d</string>
+    <string name="center_source">音乐来源</string>
+    <string name="center_lyrics">歌词显示</string>
+    <string name="center_effects">音乐动效</string>
+    <string name="center_advanced">自定义歌词、背景与音轨</string>
+    <string name="center_auto">自动</string>
+    <string name="center_day_hint">自动模式下，07:00 至 19:00 为日间。音乐页和音乐岛的定时皮肤跟随此设置。</string>
+    <string name="center_performance">动画与性能</string>
+    <string name="center_perf_hint">流畅优先会暂停动态效果和音轨采样，保留原有设置。均衡遵循各项开关，视觉优先始终开启过渡动画。</string>
+    <string name="center_permissions">权限管理</string>
+    <string name="center_audio">音频波形采样（录音权限）</string>
+    <string name="center_home">默认桌面</string>
+    <string name="center_default">已设为默认</string>
+    <string name="center_other">前往系统选择</string>
+    <string name="center_allowed">已授权</string>
+    <string name="center_grant">去授权</string>
+    <string name="center_enable_hint">通知使用权用于媒体控制。音乐岛还需要悬浮窗权限，仅筛选前台应用时需要使用情况访问权限。</string>
+    <string name="center_backup">备份与恢复</string>
+    <string name="center_backup_hint">配置包含车主信息、车库、应用选择、音乐岛和导航监听。请妥善保管。图片和系统权限不会迁移。</string>
+    <string name="center_reset">恢复全部默认设置</string>
+    <string name="center_reset_hint">将恢复桌面、车库、音乐、音乐岛、导航和常用应用的默认设置，返回经典页。不会删除原始图片或更改系统权限和默认桌面。是否继续？</string>
+    <string name="center_reset_music">重置音乐显示</string>
+    <string name="center_reset_island">重置音乐岛</string>
+    <string name="center_reset_module">将恢复本模块的默认设置，其他模块不受影响。是否继续？</string>
+    <string name="center_version">%1$s　·　%2$s（%3$d）</string>
+    <string name="center_releases">查看版本更新</string>
+    <string name="center_browser">在浏览器打开 GitHub Releases</string>
+    <string name="center_help">使用帮助</string>
+    <string name="center_help_text">在经典页左滑进入音乐页，右滑返回。点右上角场景按钮可快速切换主题或开启驻车屏保。\n\n长按车模打开车库，长按音乐卡片选择音源，长按高德卡片查看导航诊断。\n\n音乐播放时，离开桌面可显示音乐岛。轻触展开，长按拖动，长按边缘调整宽度，双击复位。\n\n请驻车使用设置和诊断，确认悬浮窗不会遮挡原厂提示。</string>
+    <string name="center_diagnostics">诊断工具与设备状态</string>
+    <string name="center_delay">隐藏播放控件</string>
+    <string name="center_island_size">显示大小</string>
+    <string name="center_island_preview">预览与自定义</string>
+    <string name="center_island_permission">请先授权通知使用权与悬浮窗权限，再开启音乐岛。</string>
+    <string name="center_fast_hint">当前已限制动画。请在「通用」选择视觉优先，或在均衡模式下开启过渡动画。</string>
+    <string-array name="center_lyric_choices"><item>标准</item><item>大字</item><item>极简</item></string-array>
+    <string-array name="center_effect_choices"><item>沉浸</item><item>简约</item><item>静态</item></string-array>
+    <string-array name="center_performance_choices"><item>流畅优先</item><item>均衡</item><item>视觉优先</item></string-array>
+    <string-array name="center_island_sizes"><item>小巧</item><item>标准</item><item>大号</item></string-array>
+    <string name="center_device">%1$s · Android %2$s · %3$d × %4$d</string>
+</resources>

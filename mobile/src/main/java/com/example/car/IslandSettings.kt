@@ -15,7 +15,7 @@ import android.widget.Switch
 import android.widget.TextView
 
 internal class IslandSettings(context: Context) {
-    // Device-specific grants and placement stay out of portable desktop backups.
+    // Android grants are always checked on this device.
     private val prefs = context.getSharedPreferences("music_island", Context.MODE_PRIVATE)
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
@@ -74,9 +74,11 @@ internal class IslandSettings(context: Context) {
 
 internal class IslandSettingsView(
     context: Context, private val accent: Int,
-    private val listenerGranted: () -> Boolean, listener: () -> Unit, overlay: () -> Unit
+    private val listenerGranted: () -> Boolean, listener: () -> Unit, overlay: () -> Unit,
+    private val reset: () -> Unit
 ) : ScrollView(context) {
     private val settings = IslandSettings(context)
+    private val lighting = DesktopProfile.load(context).lighting
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val toggle = Switch(context).apply {
         id = R.id.island_enable
@@ -103,6 +105,11 @@ internal class IslandSettingsView(
             .onFailure { LauncherToast.show(context, R.string.media_settings_failed) }
     }
 
+    private val tabs = LinearLayout(context)
+    private val pages = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private var editing = false
+    private var currentTab = 0
+
     init {
         id = R.id.island_settings
         val body = LinearLayout(context).apply {
@@ -110,21 +117,19 @@ internal class IslandSettingsView(
             setPadding(dp(18), dp(12), dp(18), dp(12))
         }
         addView(body)
-        val tabs = LinearLayout(context)
-        val pages = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(toggle, -1, dp(62))
         body.addView(tabs, -1, dp(54))
         body.addView(pages, -1, -2)
-        val labels = listOf(R.string.island_access, R.string.island_look, R.string.island_skin,
-            R.string.island_touch, R.string.island_apps)
+        val labels = listOf(R.string.island_access, R.string.island_skin, R.string.island_apps, R.string.center_more)
         fun select(index: Int) {
+            currentTab = index
             pages.removeAllViews()
             selectButton(tabs, index)
             when (index) {
                 0 -> permissions(pages)
-                1 -> appearance(pages)
-                2 -> skins(pages)
-                3 -> interactions(pages)
-                else -> applications(pages)
+                1 -> skins(pages)
+                2 -> applications(pages)
+                else -> advanced(pages)
             }
             scrollTo(0, 0)
         }
@@ -133,15 +138,13 @@ internal class IslandSettingsView(
                 setText(label)
                 id = when (label) {
                     R.string.island_skin -> R.id.island_skin
-                    R.string.island_look -> R.id.island_look
+                    R.string.center_more -> R.id.center_more
                     R.string.island_apps -> R.id.island_apps
-                    R.string.island_touch -> R.id.island_touch
                     else -> View.NO_ID
                 }
             },
                 LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(10) })
         }
-        select(0)
         refresh()
     }
 
@@ -155,16 +158,46 @@ internal class IslandSettingsView(
     }
 
     private fun permissions(body: LinearLayout) {
-        body.addView(toggle, -1, dp(70))
-        message(body, R.string.island_details)
+        if (toggle.isChecked || editing) {
+            var style = settings.read()
+            val card = preview(body, style)
+            message(body, R.string.center_island_size)
+            val sizes = LinearLayout(context)
+            body.addView(sizes, -1, dp(58))
+            resources.getStringArray(R.array.center_island_sizes).forEachIndexed { index, name ->
+                sizes.addView(action {
+                    style = IslandSize.entries[index].applyTo(style)
+                    settings.save(style)
+                    card.layoutParams = card.layoutParams.apply {
+                        width = style.width
+                        height = style.height
+                    }
+                    card.style(style.active(lighting))
+                    selectButton(sizes, index)
+                }.apply { text = name }, buttonParams())
+            }
+            selectButton(sizes, IslandSize.entries.indexOfFirst { it.applyTo(style) == style })
+            message(body, R.string.island_details)
+        } else {
+            message(body, if (toggle.isEnabled) R.string.island_details else R.string.center_island_permission)
+            body.addView(action {
+                editing = true
+                refresh()
+            }.apply {
+                id = R.id.island_customize
+                setText(R.string.center_island_preview)
+            }, -1, dp(56))
+        }
         val permissions = LinearLayout(context)
-        body.addView(permissions, -1, dp(64))
+        body.addView(permissions, LinearLayout.LayoutParams(-1, dp(64)).apply { topMargin = dp(10) })
         for (button in listOf(floating, notification)) {
             (button.parent as? android.view.ViewGroup)?.removeView(button)
             permissions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(14) })
         }
         message(body, R.string.island_safety)
-        message(body, R.string.island_drag_tip)
+        if (editing || toggle.isChecked) {
+            body.addView(action(reset).apply { setText(R.string.center_reset_island) }, -1, dp(54))
+        }
     }
 
     private val demo by lazy { android.graphics.BitmapFactory.decodeResource(resources, R.drawable.cover_lake_0,
@@ -174,7 +207,7 @@ internal class IslandSettingsView(
         val sample = IslandCapsule(context).apply { id = R.id.island_preview }
         sample.lyric(context.getString(R.string.island_demo))
         sample.artwork(demo)
-        sample.style(style.active())
+        sample.style(style.active(lighting))
         sample.bars.playing = style.wave
         body.addView(sample, LinearLayout.LayoutParams(style.width, style.height).apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -217,6 +250,28 @@ internal class IslandSettingsView(
         }, LinearLayout.LayoutParams(0, -1, 1f))
     }
 
+    private fun advanced(body: LinearLayout) {
+        val controls = LinearLayout(context)
+        val details = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(controls, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) })
+        body.addView(details, -1, -2)
+        fun show(touch: Boolean) {
+            selectButton(controls, if (touch) 1 else 0)
+            details.removeAllViews()
+            if (touch) interactions(details) else appearance(details)
+            scrollTo(0, 0)
+        }
+        controls.addView(action { show(false) }.apply {
+            id = R.id.island_look
+            setText(R.string.island_look)
+        }, buttonParams())
+        controls.addView(action { show(true) }.apply {
+            id = R.id.island_touch
+            setText(R.string.island_touch)
+        }, buttonParams())
+        show(false)
+    }
+
     private fun appearance(body: LinearLayout) {
         var style = settings.read()
         val card = preview(body, style)
@@ -229,7 +284,7 @@ internal class IslandSettingsView(
                 size.height = style.height
                 card.layoutParams = size
             }
-            card.style(style.active())
+            card.style(style.active(lighting))
         }
         slider(body, R.string.island_width, 320..1000, style.width) { change(style.copy(width = it)) }
         slider(body, R.string.island_height, 52..100, style.height) { change(style.copy(height = it)) }
@@ -254,7 +309,7 @@ internal class IslandSettingsView(
         val modes = LinearLayout(context)
         body.addView(modes, -1, dp(52))
         var slot = if (style.automatic) {
-            if (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) in 7..18) 1 else 2
+            if (lighting.isNight(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))) 2 else 1
         } else 0
         fun selectedSkin() = when (slot) {
             1 -> style.daySkin
@@ -438,6 +493,14 @@ internal class IslandSettingsView(
         toggle.isEnabled = allowed && listening
         if (!toggle.isEnabled) settings.enabled = false
         toggle.isChecked = settings.enabled
-        toggle.setOnCheckedChangeListener { _, checked -> settings.enabled = checked }
+        toggle.setOnCheckedChangeListener { _, checked ->
+            settings.enabled = checked
+            editing = false
+            currentTab = 0
+            refresh()
+        }
+        tabs.visibility = if (editing || toggle.isChecked) VISIBLE else GONE
+        if (tabs.visibility == GONE) currentTab = 0
+        tabs.getChildAt(currentTab).performClick()
     }
 }

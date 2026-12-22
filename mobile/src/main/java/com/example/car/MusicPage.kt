@@ -183,6 +183,7 @@ internal class MusicPage(
         options = next
         night = dark
         autoHide = store.autoHide
+        motion = store.motion
         val chosen = next.theme(night, store.theme)
         if (!force && previous == next && chosen == theme) return
         if (picker != null) closePicker()
@@ -803,7 +804,7 @@ internal class MusicPage(
         return handled
     }
 
-    private fun showPicker() {
+    fun showPicker() {
         if (picker != null) return
         val panel = FrameLayout(context).apply {
             setBackgroundColor(0xff12151c.toInt())

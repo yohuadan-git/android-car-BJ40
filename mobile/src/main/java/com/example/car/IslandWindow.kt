@@ -23,13 +23,14 @@ import android.widget.TextView
 /** Pixel dimensions match the BJ40 display. Only the visible capsule owns a touch region. */
 internal class IslandWindow(
     private val context: Context,
+    private val profile: DesktopProfile,
     private val command: (Long) -> Unit,
     private val resize: (Boolean) -> Unit,
     private val interaction: () -> Unit
 ) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val settings = IslandSettings(context)
-    private var style = settings.read().active()
+    private var style = settings.read().active(profile.lighting)
     val delayMs get() = style.delay * 1000L
     private val mint = style.skin.tint
     private var albumColor: Int? = null
@@ -163,7 +164,7 @@ internal class IslandWindow(
     }
 
     private fun updateBars() {
-        val active = visible && !expanded && playing && style.wave && !style.skin.minimal
+        val active = profile.performance != Performance.FAST && visible && !expanded && playing && style.wave && !style.skin.minimal
         small.bars.playing = active
         if (active == capturing) return
         capturing = active
@@ -254,7 +255,7 @@ internal class IslandWindow(
                     small.foreground = null
                     root.removeCallbacks(move)
                     val metrics = context.resources.displayMetrics
-                    style = if (event.actionMasked == MotionEvent.ACTION_CANCEL) settings.read().active()
+                    style = if (event.actionMasked == MotionEvent.ACTION_CANCEL) settings.read().active(profile.lighting)
                         else style.snapped(metrics.widthPixels, metrics.heightPixels)
                     settings.savePlacement(style)
                     move.run()

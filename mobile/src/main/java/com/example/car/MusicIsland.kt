@@ -28,10 +28,11 @@ internal class MusicIsland(
     private val apps = MusicAppStore(service)
     private val handler = Handler(Looper.getMainLooper())
     private val settings = IslandSettings(service)
+    private val profile = DesktopProfile.load(service)
     private val options = settings.read()
-    private var skin = options.active().skin
+    private var skin = options.active(profile.lighting).skin
     private var overlay: IslandWindow? = null
-    private val window get() = overlay ?: IslandWindow(service, ::command, ::resize, ::restartIdleTimer)
+    private val window get() = overlay ?: IslandWindow(service, profile, ::command, ::resize, ::restartIdleTimer)
         .also { overlay = it }
     private val visibility = IslandVisibility(service, settings.rule) { allowed ->
         if (!allowed) {
@@ -84,7 +85,7 @@ internal class MusicIsland(
                 suspendWatching()
             } else if (intent.action == Intent.ACTION_TIME_TICK || intent.action == Intent.ACTION_TIME_CHANGED ||
                 intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
-                if (watching && options.active().skin != skin) scheduleRefresh()
+                if (watching && options.active(profile.lighting).skin != skin) scheduleRefresh()
             } else resumeWatching()
         }
     }
@@ -157,7 +158,7 @@ internal class MusicIsland(
         if (!playing && overlay?.visible != true && !keepOpen) return hide()
         visibility.start()
         if (!visibility.allowed) return
-        val activeSkin = if (options.automatic) options.active().skin else options.skin
+        val activeSkin = if (options.automatic) options.active(profile.lighting).skin else options.skin
         if (activeSkin != skin) {
             skin = activeSkin
             overlay?.hide()

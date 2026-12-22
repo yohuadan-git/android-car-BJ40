@@ -13,8 +13,6 @@
     <item name="desktop_greeting" type="id" />
     <item name="desktop_art" type="id" />
     <item name="desktop_car" type="id" />
-    <item name="desktop_save" type="id" />
-    <item name="desktop_tint" type="id" />
     <item name="personalization" type="id" />
     <item name="personalization_appearance" type="id" />
     <item name="dialog_hint" type="id" />

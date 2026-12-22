@@ -34,6 +34,13 @@ internal data class CabinOptions(
     operator fun get(key: Option) = values[key] ?: if (key == Option.LIGHT) 1 else 0
     fun with(key: Option, index: Int) = copy(values = values + (key to index))
     val motion get() = this[Option.MOTION] == 0
+    // Older versions allowed the theme switch and "always visible" delay to disagree.
+    fun hideChoice(autoHide: Boolean): Int = when {
+        !autoHide -> 4
+        this[Option.DELAY] == 4 -> 0
+        else -> this[Option.DELAY]
+    }
+
     val delaySeconds get() = when (this[Option.DELAY]) {
         1 -> 3
         2 -> 10

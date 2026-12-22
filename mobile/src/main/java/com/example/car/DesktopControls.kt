@@ -53,18 +53,6 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
         }
     }
 
-    private fun options(title: Int, labels: List<Int>, current: Int, action: (Int) -> Unit) {
-        val box = row(title)
-        labels.forEachIndexed { i, label ->
-            val choice = button(label) {
-                action(i)
-                for (j in labels.indices) style(box.getChildAt(j + 1) as Button, i == j)
-            }
-            style(choice, i == current)
-            box.item(choice)
-        }
-    }
-
     private fun input(label: Int, value: String, limit: Int) = EditText(context).apply {
         setHint(label)
         setSingleLine()
@@ -73,69 +61,6 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
         setTextColor(Color.WHITE)
         setHintTextColor(0xffaab9c7.toInt())
         textSize = 19f
-    }
-
-    fun settings(
-        profile: DesktopProfile, save: (DesktopProfile) -> Unit,
-        transfer: (Boolean) -> Unit
-    ) {
-        var result = profile
-        val owner = input(R.string.desktop_owner, profile.owner, 12).apply { id = R.id.desktop_owner }
-        val greeting = input(R.string.desktop_greeting, profile.greeting, 22).apply { id = R.id.desktop_greeting }
-        row().apply { item(owner); item(greeting) }
-        options(R.string.desktop_order, listOf(R.string.order_classic, R.string.order_music,
-            R.string.order_shortcuts), result.order.ordinal) {
-            result = result.copy(order = PanelOrder.entries[it])
-        }
-        options(R.string.desktop_light, listOf(R.string.light_auto, R.string.light_day,
-            R.string.light_night), result.lighting.ordinal) {
-            result = result.copy(lighting = Lighting.entries[it])
-        }
-        row(R.string.desktop_effects).apply {
-            item(Switch(context).apply {
-                id = R.id.desktop_tint
-                setText(R.string.desktop_tint)
-                setTextColor(Color.WHITE)
-                textSize = 19f
-                isChecked = profile.adaptiveColor
-                setOnCheckedChangeListener { _, value -> result = result.copy(adaptiveColor = value) }
-            })
-            item(Switch(context).apply {
-                setText(R.string.desktop_motion)
-                setTextColor(Color.WHITE)
-                textSize = 19f
-                isChecked = profile.carMotion
-                setOnCheckedChangeListener { _, value ->
-                    result = result.copy(carMotion = value, options = result.options.with(Option.LIGHT, if (value) 1 else 0))
-                }
-            })
-        }
-        row().apply {
-            for (key in listOf(Option.ALERT, Option.MOTION)) {
-                item(Switch(context).apply {
-                    setText(key.title)
-                    setTextColor(Color.WHITE)
-                    textSize = 19f
-                    isChecked = result.options[key] == 0
-                    setOnCheckedChangeListener { _, enabled ->
-                        result = result.copy(options = result.options.with(key, if (enabled) 0 else 1))
-                    }
-                })
-            }
-        }
-        row(R.string.desktop_backup).apply {
-            item(button(R.string.desktop_export) { transfer(false) })
-            item(button(R.string.desktop_import) { transfer(true) })
-        }
-        row().apply {
-            item(button(R.string.desktop_restore_layout) { save(profile.copy(order = PanelOrder.CLASSIC)) })
-            item(button(R.string.desktop_save) {
-                save(result.copy(owner = owner.text.toString().trim(), greeting = greeting.text.toString().trim()))
-            }.apply {
-                id = R.id.desktop_save
-                style(this, true)
-            })
-        }
     }
 
     private fun waveCards(
@@ -201,13 +126,23 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
     fun customize(
         profile: DesktopProfile, garage: Boolean, preview: (CabinOptions) -> Unit,
         choosePhoto: () -> Unit, tabs: LinearLayout?, waveColor: Int, detectedName: String?,
-        apply: (CabinOptions) -> Unit
+        persist: (CabinOptions) -> Unit, done: () -> Unit
     ) {
         var options = profile.options
         if (profile.rear && Option.ANGLE !in options.values) options = options.with(Option.ANGLE, 1)
         val plate = input(R.string.garage_plate, options.plate, 9)
         val name = input(R.string.garage_name_hint, options.customName, 22).apply {
             id = R.id.garage_name
+        }
+        fun save() {
+            if (garage) {
+                options = options.copy(
+                    plate = plate.text.toString().trim(),
+                    customName = if (options.autoName) options.customName else name.text.toString().trim()
+                )
+                preview(options)
+            }
+            persist(options)
         }
         val choices = if (garage) Option.entries.take(4) else Option.entries.drop(6)
             .filterNot { it == Option.PROGRESS_WAVE || it == Option.IMMERSIVE_WAVE }
@@ -227,21 +162,18 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
                 name.setText(if (automatic) detectedName ?: context.getString(R.string.vehicle_name) else options.customName)
             }
             changeMode(options.autoName)
-            auto.setOnCheckedChangeListener { _, enabled -> changeMode(enabled) }
+            auto.setOnCheckedChangeListener { _, enabled ->
+                changeMode(enabled)
+                save()
+            }
+            name.onEdited { if (!options.autoName) save() }
             row(R.string.garage_name).apply {
                 item(name)
                 addView(auto, dp(170), dp(58))
             }
             row().item(plate)
             preview(options)
-            plate.addTextChangedListener(object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(text: android.text.Editable?) {
-                    options = options.copy(plate = text.toString().trim())
-                    preview(options)
-                }
-            })
+            plate.onEdited { save() }
         }
         val columns = if (garage) 2 else 3
         choices.chunked(columns).forEach { group ->
@@ -260,7 +192,7 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
                 choice.setOnClickListener {
                     selected = (selected + 1) % keys.size
                     options = options.with(key, keys[selected])
-                    if (garage) preview(options)
+                    save()
                     update()
                 }
                 line.item(choice)
@@ -270,10 +202,7 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
         val footer = row()
         val photo = button(R.string.choose_music_photo, choosePhoto)
         if (!garage) footer.item(photo)
-        footer.item(button(R.string.desktop_save) {
-            val manual = if (garage && !options.autoName) name.text.toString().trim() else options.customName
-            apply(options.copy(plate = plate.text.toString().trim(), customName = manual))
-        }.apply { style(this, true) })
+        footer.item(button(R.string.desktop_save, done).apply { style(this, true) })
 
         if (tabs == null) return
         val general = button(R.string.music_general) {}
@@ -284,7 +213,10 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
             if (showWaves && list.childCount == regularRows + 1) {
                 val samples = previewSamples()
                 for (key in listOf(Option.PROGRESS_WAVE, Option.IMMERSIVE_WAVE)) {
-                    waveCards(key, options[key], samples, waveColor) { options = options.with(key, it) }
+                    waveCards(key, options[key], samples, waveColor) {
+                        options = options.with(key, it)
+                        save()
+                    }
                 }
                 list.bringChildToFront(footer)
             }

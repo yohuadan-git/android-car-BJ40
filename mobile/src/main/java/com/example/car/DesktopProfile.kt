@@ -8,7 +8,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class Lighting { AUTO, DAY, NIGHT }
-internal enum class PanelOrder { CLASSIC, MUSIC_LEFT, SHORTCUTS_LEFT }
+internal enum class PanelOrder(val slots: List<Int>) {
+    CLASSIC(listOf(0, 1, 2)), MUSIC_LEFT(listOf(2, 1, 0)), SHORTCUTS_LEFT(listOf(1, 0, 2))
+}
 internal enum class ArtStyle { DUSK, SPACE, MINIMAL }
 
 internal data class DesktopProfile(
@@ -20,10 +22,17 @@ internal data class DesktopProfile(
     val adaptiveColor: Boolean = true,
     val carMotion: Boolean = true,
     val rear: Boolean = false,
-    val options: CabinOptions = CabinOptions()
+    val options: CabinOptions = CabinOptions(),
+    val performance: Performance = Performance.BALANCED
 ) {
-    fun night(hour: Int) = lighting == Lighting.NIGHT ||
-        (lighting == Lighting.AUTO && hour !in 7..18)
+    fun night(hour: Int) = lighting.isNight(hour)
+
+    // A performance cap never overwrites the user's individual choices.
+    val effectiveOptions get() = when (performance) {
+        Performance.FAST -> options.with(Option.MOTION, 1)
+        Performance.BALANCED -> options
+        Performance.VISUAL -> options.with(Option.MOTION, 0)
+    }
 
     fun save(context: Context) {
         context.getSharedPreferences("desktop", Context.MODE_PRIVATE).edit()
@@ -34,6 +43,7 @@ internal data class DesktopProfile(
         put("owner", owner)
         put("greeting", greeting)
         put("lighting", lighting.name)
+        put("performance", performance.name)
         put("order", order.name)
         put("art", art.name)
         put("adaptiveColor", adaptiveColor)
@@ -43,9 +53,11 @@ internal data class DesktopProfile(
     }
 
     companion object {
+        fun defaults() = DesktopProfile(options = MusicEffects.LIGHT.applyTo(CabinOptions()))
+
         fun load(context: Context): DesktopProfile {
             val raw = context.getSharedPreferences("desktop", Context.MODE_PRIVATE)
-                .getString("profile", null) ?: return DesktopProfile()
+                .getString("profile", null) ?: return defaults()
             return runCatching { parse(JSONObject(raw)) }.getOrDefault(DesktopProfile())
         }
 
@@ -53,7 +65,8 @@ internal data class DesktopProfile(
             o.field("owner", 12), o.field("greeting", 22),
             Lighting.valueOf(o.field("lighting")), PanelOrder.valueOf(o.field("order")),
             ArtStyle.valueOf(o.field("art")), o.flag("adaptiveColor"), o.flag("carMotion"), o.flag("rear"),
-            CabinOptions.parse(o.optJSONObject("options"))
+            CabinOptions.parse(o.optJSONObject("options")),
+            Performance.valueOf(o.optString("performance", Performance.BALANCED.name))
         )
     }
 }
@@ -73,11 +86,13 @@ internal data class DesktopBackup(
     val motion: Boolean,
     val autoHide: Boolean,
     val page: LayoutMode,
-    val follow: Boolean = false
+    val follow: Boolean = false,
+    val island: IslandBackup? = null,
+    val navigation: Boolean? = null
 ) {
     fun encode(): String = JSONObject().apply {
         put("format", "bj40.launcher")
-        put("version", 1)
+        put("version", 2)
         put("profile", profile.json())
         put("favorites", JSONArray(favorites))
         put("musicPackage", musicPackage)
@@ -88,10 +103,16 @@ internal data class DesktopBackup(
         put("autoHide", autoHide)
         put("page", page.name)
         put("follow", follow)
+        island?.let { put("island", it.encode()) }
+        navigation?.let { put("navigation", it) }
     }.toString(2)
 
     fun restore(context: Context) {
         profile.save(context)
+        island?.restore(context)
+        navigation?.let {
+            context.getSharedPreferences("navigation", Context.MODE_PRIVATE).edit().putBoolean("listen", it).apply()
+        }
         MusicAppStore(context).follow = follow
         FavoritesStore(context).save(favorites)
         val prefs = context.getSharedPreferences("launcher_preferences", Context.MODE_PRIVATE)
@@ -118,14 +139,16 @@ internal data class DesktopBackup(
                 prefs.getString("pinned_apps", null)?.split('|')?.filter(String::isNotBlank).orEmpty(),
                 MusicAppStore(context).selectedPackage().orEmpty(),
                 wallpaper.loadSelection(), wallpaper.loadAudioTrackStyle(),
-                music.theme, music.motion, music.autoHide, LayoutModeStore(context).load(), MusicAppStore(context).follow
+                music.theme, music.motion, music.autoHide, LayoutModeStore(context).load(), MusicAppStore(context).follow,
+                IslandBackup.capture(context),
+                context.getSharedPreferences("navigation", Context.MODE_PRIVATE).getBoolean("listen", true)
             )
         }
 
         fun decode(raw: String): DesktopBackup {
-            require(raw.length <= 32768)
+            require(raw.length <= MAX_BACKUP_CHARS)
             val o = JSONObject(raw)
-            require(o.field("format") == "bj40.launcher" && o.get("version") == 1)
+            require(o.field("format") == "bj40.launcher" && o.get("version") in listOf(1, 2))
             val items = o.getJSONArray("favorites")
             require(items.length() <= 6)
             val pins = List(items.length()) {
@@ -140,7 +163,9 @@ internal data class DesktopBackup(
                 DesktopProfile.parse(o.getJSONObject("profile")), pins, app,
                 WallpaperSelection.valueOf(o.field("wallpaper")),
                 AudioTrackStyle.valueOf(o.field("track")), MusicTheme.valueOf(o.field("theme")),
-                o.flag("motion"), o.flag("autoHide"), LayoutMode.valueOf(o.field("page")), o.optBoolean("follow", false)
+                o.flag("motion"), o.flag("autoHide"), LayoutMode.valueOf(o.field("page")), o.optBoolean("follow", false),
+                if (o.has("island")) IslandBackup.decode(o.getJSONObject("island")) else null,
+                if (o.has("navigation")) o.flag("navigation") else null
             )
         }
     }

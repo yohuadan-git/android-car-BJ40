@@ -355,6 +355,7 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        center?.refreshPermissions?.invoke()
         when (requestCode) {
             AUDIO_TRACK_PERMISSION_REQUEST_CODE -> {
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
@@ -412,7 +413,7 @@ class MainActivity : Activity() {
                     if (ok) {
                         profile = profile.copy(options = profile.options.with(Option.BACKGROUND, 1))
                         profile.save(this)
-                        musicPage?.configure(profile.options, isNight(), true)
+                        musicPage?.configure(profile.effectiveOptions, isNight(), true)
                     }
                     LauncherToast.show(this, if (ok) R.string.music_background_set else R.string.wallpaper_failed)
                 }
@@ -474,7 +475,7 @@ class MainActivity : Activity() {
         }.getOrNull()
 
     private fun configureStatus() {
-        status.motion = profile.options.motion
+        status.motion = profile.effectiveOptions.motion
         status.monitor(activityStarted && artView == null && profile.options[Option.ALERT] == 0)
     }
 
@@ -514,21 +515,24 @@ class MainActivity : Activity() {
             if (garage) R.drawable.ic_home else R.drawable.ic_music, body, 0.84f, if (garage) 0.78f else 0.81f,
             headerActions = tabs
         )
-        controls.customize(profile, garage, { options ->
+        fun commit(options: CabinOptions) {
+            val updated = profile.copy(
+                options = options, rear = options[Option.ANGLE] in listOf(1, 4),
+                carMotion = if (garage) options[Option.LIGHT] != 0 else profile.carMotion
+            )
+            if (!garage) MusicThemeStore(this).autoHide = options[Option.DELAY] != 4
+            saveProfile(updated)
+        }
+        val initial = if (garage) profile else profile.copy(
+            options = profile.options.with(Option.DELAY, profile.options.hideChoice(MusicThemeStore(this).autoHide))
+        )
+        controls.customize(initial, garage, { options ->
             preview?.show(profile.copy(options = options, carMotion = true), accent)
         }, {
             dialog.dismiss()
             openWallpaperPicker(MUSIC_PHOTO)
-        }, tabs, musicPage?.waveColor ?: accent, detectedName) { options ->
+        }, tabs, musicPage?.waveColor ?: accent, detectedName, ::commit) {
             dialog.dismiss()
-            profile = profile.copy(
-                options = options, rear = options[Option.ANGLE] in listOf(1, 4),
-                carMotion = if (garage) options[Option.LIGHT] != 0 else profile.carMotion
-            )
-            profile.save(this)
-            if (!garage) MusicThemeStore(this).autoHide = options[Option.DELAY] != 4
-            updateAppearance()
-            musicPage?.configure(options, isNight(), true)
             status.display(getString(R.string.status_applied))
         }
         dialog.show()
@@ -536,26 +540,7 @@ class MainActivity : Activity() {
 
     private fun isNight() = profile.night(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
 
-    private fun desktopSettings(dialog: Dialog): View {
-        val controls = DesktopControls(this, accent)
-        controls.settings(profile, { updated ->
-            dialog.dismiss()
-            val rearrange = profile.order != updated.order
-            profile = updated
-            profile.save(this)
-            configureStatus()
-            musicPage?.configure(profile.options, isNight())
-            if (rearrange) arrangePanels(classicContent as LinearLayout)
-            updateAppearance()
-        }, { importing ->
-            dialog.dismiss()
-            chooseBackup(importing)
-        })
-        return controls
-    }
-
-    private fun sceneSettings(dialog: Dialog): View {
-        val controls = DesktopControls(this, accent)
+    private fun sceneSettings(dialog: Dialog, controls: DesktopControls) {
         controls.scenes(profile.art, {
             dialog.dismiss()
             if (activeMediaController?.playbackState?.state == PlaybackState.STATE_PAUSED) {
@@ -571,7 +556,6 @@ class MainActivity : Activity() {
             dialog.dismiss()
             showArt(style)
         })
-        return controls
     }
 
     private fun showArt(style: ArtStyle) {
@@ -663,7 +647,7 @@ class MainActivity : Activity() {
                     null
                 } else {
                     requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
-                        val buffer = CharArray(32769)
+                        val buffer = CharArray(MAX_BACKUP_CHARS + 1)
                         var length = 0
                         while (length < buffer.size) {
                             val count = reader.read(buffer, length, buffer.size - length)
@@ -706,67 +690,250 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun islandSettings(): View = IslandSettingsView(this, accent, ::hasNotificationAccess,
-        ::openMediaAccessSettings) {
+    private var center: SettingsCenter? = null
+
+    private fun openOverlaySettings() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
         runCatching { startActivity(intent) }
             .recoverCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
             .onFailure { LauncherToast.show(this, R.string.media_settings_failed) }
     }
 
-    override fun onResume() {
-        super.onResume()
-        activeDialog?.findViewById<IslandSettingsView>(R.id.island_settings)?.refresh()
+    private fun external(intent: Intent) {
+        runCatching { startActivity(intent) }
+            .onFailure { LauncherToast.show(this, R.string.app_unavailable) }
     }
 
-    private fun showPersonalizationDialog() {
-        val pages = FrameLayout(this)
-        val tabs = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val dialog = createLauncherDialog(
-            R.string.personalization, R.string.personalization_hint, R.drawable.ic_wallpaper,
-            pages, widthFraction = 0.85f, heightFraction = 0.92f, headerActions = tabs
-        )
-        val subtitle = requireNotNull(dialog.findViewById<TextView>(R.id.dialog_hint))
-        // Build each section once per dialog so unsaved edits survive tab changes.
-        val sections = listOf(
-            lazy { wallpaperSettings(dialog) },
-            lazy { desktopSettings(dialog) },
-            lazy { sceneSettings(dialog) },
-            lazy { islandSettings() }
-        )
-        val hints = listOf(R.string.personalization_hint, R.string.desktop_hint, R.string.scenes_hint, R.string.island_hint)
-        val buttons = listOf(
-            R.id.personalization_appearance to R.string.wallpaper_and_audio,
-            R.id.desktop_settings to R.string.desktop_settings,
-            R.id.desktop_scenes to R.string.desktop_scenes,
-            R.id.island_tab to R.string.island_title
-        ).map { (viewId, label) ->
-            dialogActionButton(label, false).apply {
-                id = viewId
-                textSize = 18f
-                tabs.addView(this, linearParams(0, dp(54), 1f).apply { marginStart = dp(10) })
-            }
-        }
+    override fun onResume() {
+        super.onResume()
+        center?.refreshPermissions?.invoke()
+    }
 
-        fun select(index: Int) {
-            if (buttons[index].isSelected) return
-            dialog.currentFocus?.let { field ->
-                getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                    .hideSoftInputFromWindow(field.windowToken, 0)
-                field.clearFocus()
-            }
-            buttons.forEachIndexed { i, button ->
-                val selected = i == index
-                button.isSelected = selected
-                button.setTextColor(if (selected) COLOR_BUTTON_TEXT else Color.WHITE)
-                button.background = actionBackground(selected, dp(16).toFloat())
-            }
-            subtitle.setText(hints[index])
-            pages.removeAllViews()
-            pages.addView(sections[index].value, frameParams(MATCH_PARENT, MATCH_PARENT))
+    private fun saveProfile(next: DesktopProfile, refreshMusic: Boolean = false) {
+        val rearrange = next.order != profile.order
+        val effectsChanged = profile.effectiveOptions.motion != next.effectiveOptions.motion ||
+            profile.performance != next.performance || refreshMusic
+        val statusChanged = effectsChanged || profile.options[Option.ALERT] != next.options[Option.ALERT]
+        profile = next
+        next.save(this)
+        if (rearrange) arrangePanels(classicContent as LinearLayout)
+        if (statusChanged) configureStatus()
+        if (refreshMusic) musicPage?.configure(next.effectiveOptions, isNight(), true)
+        updateAppearance()
+        if (effectsChanged) updateOutputMixVisualizerState()
+    }
+
+    private fun permissionsPage(panel: SettingsCenter) {
+        val checks = mutableListOf<() -> Unit>()
+        val page = SettingsList(this, accent)
+        fun permission(title: Int, granted: () -> Boolean, click: () -> Unit) {
+            val state = page.entry(title, click = click)
+            checks.add { state.setText(if (granted()) R.string.center_allowed else R.string.center_grant) }
         }
-        buttons.forEachIndexed { i, button -> button.setOnClickListener { select(i) } }
-        select(0)
+        page.note(R.string.center_enable_hint)
+        permission(R.string.island_listener, ::hasNotificationAccess, ::openMediaAccessSettings)
+        permission(R.string.island_overlay, { Settings.canDrawOverlays(this) }, ::openOverlaySettings)
+        permission(R.string.island_usage, ::canReadUsage) { external(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        fun audio() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        permission(R.string.center_audio, ::audio) {
+            if (audio()) external(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            else requestAudioTrackPermission()
+        }
+        panel.detail(R.string.center_permissions, page)
+        panel.refreshPermissions = { checks.forEach { it() } }
+        panel.refreshPermissions?.invoke()
+    }
+
+    private fun confirmReset(title: Int, reset: () -> Unit) {
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(if (title == R.string.center_reset) R.string.center_reset_hint else R.string.center_reset_module)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(title) { _, _ -> reset() }
+            .create()
+        activeDialog = dialog
+        dialog.show()
+    }
+
+    private fun restoreDefaults() {
+        val old = wallpaperStore.load()
+        appLoadGeneration++
+        wallpaperLoadVersion++
+        DesktopBackup(
+            DesktopProfile.defaults(), emptyList(), "", WallpaperSelection.AURORA, AudioTrackStyle.LINE,
+            MusicTheme.WILDERNESS, motion = true, autoHide = true, page = LayoutMode.CLASSIC,
+            island = IslandBackup(IslandStyle(), IslandRule(), false), navigation = true
+        ).restore(this)
+        old?.let(::releaseWallpaperPermission)
+        recreate()
+    }
+
+    private fun showScenes() {
+        val controls = DesktopControls(this, accent)
+        val dialog = createLauncherDialog(R.string.desktop_scenes, R.string.scenes_hint,
+            R.drawable.ic_wallpaper, controls, 0.76f, 0.65f)
+        sceneSettings(dialog, controls)
+        dialog.show()
+    }
+
+    private fun showSettingsCenter() {
+        val panel = SettingsCenter(this, accent)
+        val dialog = createLauncherDialog(R.string.center_title, R.string.center_hint,
+            R.drawable.ic_settings, panel, 1f, 1f)
+        center = panel
+        dialog.setOnDismissListener {
+            if (center === panel) center = null
+            if (activeDialog === dialog) activeDialog = null
+        }
+        dialog.setOnKeyListener { _, key, event ->
+            key == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && panel.back()
+        }
+        fun leave(action: () -> Unit) {
+            dialog.dismiss()
+            action()
+        }
+        fun page(build: SettingsList.() -> Unit) = SettingsList(this, accent).apply(build)
+        fun labels(array: Int) = resources.getStringArray(array).toList()
+        panel.tab(R.id.desktop_settings, R.string.center_desktop, R.drawable.ic_home) {
+            page {
+                layouts(profile.order) { saveProfile(profile.copy(order = it)) }
+                entry(R.string.wallpaper_and_audio, viewId = R.id.personalization_appearance) {
+                    panel.detail(R.string.wallpaper_and_audio, wallpaperSettings(dialog))
+                }
+                entry(R.string.favorites, getString(R.string.center_count, favoritesStore.current().size, FAVORITES_LIMIT)) {
+                    leave { showAppDrawer(manage = true) }
+                }
+                entry(R.string.garage_title, vehicleTitle.text.toString()) { leave { showOptions(true) } }
+                entry(R.string.center_more, viewId = R.id.center_more) {
+                    panel.detail(R.string.center_more, page {
+                        toggle(R.string.desktop_tint, profile.adaptiveColor) {
+                            saveProfile(profile.copy(adaptiveColor = it))
+                        }
+                        toggle(R.string.badge_title, profile.options[Option.ALERT] == 0) {
+                            saveProfile(profile.copy(options = profile.options.with(Option.ALERT, if (it) 0 else 1)))
+                        }
+                        if (profile.performance == Performance.BALANCED) {
+                            toggle(R.string.motion_title, profile.options.motion) {
+                                saveProfile(profile.copy(options = profile.options.with(Option.MOTION, if (it) 0 else 1)))
+                            }
+                        }
+                        entry(R.string.desktop_restore_layout) {
+                            saveProfile(profile.copy(order = PanelOrder.CLASSIC))
+                            panel.back()
+                        }
+                    })
+                }
+            }
+        }
+        panel.tab(R.id.center_music, R.string.center_music, R.drawable.ic_music) {
+            val store = MusicThemeStore(this)
+            val options = profile.options
+            page {
+                val pkg = musicAppStore.selectedPackage()
+                val source = if (musicAppStore.follow) getString(R.string.music_auto)
+                    else installedApps.firstOrNull { it.component.packageName == pkg }?.label
+                        ?: pkg ?: getString(R.string.backup_no_app)
+                entry(R.string.center_source, source) { leave(::showMusicAppSelector) }
+                entry(R.string.music_themes, getString(options.theme(isNight(), store.theme).label)) {
+                    leave {
+                        applyLayoutMode(LayoutMode.MUSIC, true)
+                        musicPage?.showPicker()
+                    }
+                }
+                choose(R.string.center_lyrics, labels(R.array.center_lyric_choices),
+                    LyricPreset.entries.indexOfFirst { it.matches(options) }) {
+                    saveProfile(profile.copy(options = LyricPreset.entries[it].applyTo(profile.options)))
+                }
+                choose(R.string.center_effects, labels(R.array.center_effect_choices),
+                    MusicEffects.entries.indexOfFirst { it.matches(options, store.motion) }) {
+                    val preset = MusicEffects.entries[it]
+                    store.motion = preset != MusicEffects.STILL
+                    saveProfile(profile.copy(options = preset.applyTo(profile.options)), refreshMusic = true)
+                }
+                choose(R.string.center_delay, labels(R.array.hide_times),
+                    options.hideChoice(store.autoHide)) {
+                    store.autoHide = it != 4
+                    saveProfile(profile.copy(options = profile.options.with(Option.DELAY, it)), refreshMusic = true)
+                }
+                entry(R.string.center_more, getString(R.string.center_advanced)) { leave { showOptions(false) } }
+                if (!profile.effectiveOptions.motion) note(R.string.center_fast_hint)
+                entry(R.string.center_reset_music) {
+                    leave {
+                        confirmReset(R.string.center_reset_music) {
+                            store.theme = MusicTheme.WILDERNESS
+                            store.motion = true
+                            store.autoHide = true
+                            val keep = profile.options.values.filterKeys { it.ordinal < Option.SIZE.ordinal }
+                            val defaults = MusicEffects.LIGHT.applyTo(profile.options.copy(values = keep))
+                            saveProfile(profile.copy(options = defaults), refreshMusic = true)
+                        }
+                    }
+                }
+            }
+        }
+        panel.tab(R.id.island_tab, R.string.island_title, R.drawable.ic_music_heart) {
+            val island = IslandSettingsView(this, accent, ::hasNotificationAccess, ::openMediaAccessSettings,
+                ::openOverlaySettings) {
+                leave {
+                    confirmReset(R.string.center_reset_island) {
+                        IslandBackup(IslandStyle(), IslandRule(), false).restore(this)
+                    }
+                }
+            }
+            panel.refreshPermissions = island::refresh
+            island
+        }
+        panel.tab(R.id.center_general, R.string.center_general, R.drawable.ic_settings) {
+            page {
+                owner(profile) { name, signature -> saveProfile(profile.copy(owner = name, greeting = signature)) }
+                choose(R.string.desktop_light, listOf(R.string.center_auto, R.string.light_day, R.string.light_night)
+                    .map { getString(it) }, profile.lighting.ordinal) {
+                    saveProfile(profile.copy(lighting = Lighting.entries[it]))
+                }
+                note(R.string.center_day_hint)
+                choose(R.string.center_performance, labels(R.array.center_performance_choices), profile.performance.ordinal) {
+                    saveProfile(profile.copy(performance = Performance.entries[it]))
+                }
+                note(R.string.center_perf_hint)
+                entry(R.string.center_permissions, viewId = R.id.center_permissions) { permissionsPage(panel) }
+                entry(R.string.center_backup) {
+                    panel.detail(R.string.center_backup, page {
+                        note(R.string.center_backup_hint)
+                        entry(R.string.desktop_export) { leave { chooseBackup(false) } }
+                        entry(R.string.desktop_import) { leave { chooseBackup(true) } }
+                        entry(R.string.center_reset, viewId = R.id.center_reset) {
+                            leave { confirmReset(R.string.center_reset, ::restoreDefaults) }
+                        }
+                    })
+                }
+                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val summary = entry(R.string.center_home) { external(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                panel.refreshPermissions = {
+                    val mine = home.resolveActivity(packageManager)?.packageName == packageName
+                    summary.setText(if (mine) R.string.center_default else R.string.center_other)
+                }
+                panel.refreshPermissions?.invoke()
+                entry(R.string.car_settings) { shortcutManager.openCarSettings() }
+            }
+        }
+        panel.tab(R.id.center_about, R.string.center_about, R.drawable.ic_apps) {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            page {
+                entry(R.string.center_help, getString(R.string.center_version,
+                    getString(R.string.app_name), info.versionName, info.longVersionCode)) {
+                    panel.detail(R.string.center_help, page { note(R.string.center_help_text) })
+                }
+                entry(R.string.center_releases, getString(R.string.center_browser)) {
+                    external(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/yohuadan-git/android-car-BJ40/releases")))
+                }
+                val metrics = resources.displayMetrics
+                entry(R.string.center_diagnostics, getString(R.string.center_device, Build.MODEL,
+                    Build.VERSION.RELEASE, metrics.widthPixels, metrics.heightPixels)) { leave(::showSystemStatus) }
+                entry(R.string.nav_diagnostics) { leave(::showNavigationDiagnostics) }
+                entry(R.string.meter_title) { leave(::showMeterDiagnostics) }
+            }
+        }
+        panel.select()
         dialog.show()
     }
 
@@ -979,7 +1146,7 @@ class MainActivity : Activity() {
     }
 
     private fun fadeWallpaper() {
-        if (!profile.options.motion || currentLayoutMode != LayoutMode.CLASSIC) return
+        if (!profile.effectiveOptions.motion || currentLayoutMode != LayoutMode.CLASSIC) return
         val view = if (wallpaperView.visibility == View.VISIBLE) wallpaperView else auroraBackgroundView
         view.alpha = 0.45f
         view.animate().alpha(1f).setDuration(210).start()
@@ -1080,7 +1247,8 @@ class MainActivity : Activity() {
     private fun updateOutputMixVisualizerState() {
         val hasPermission =
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val needsAudio = currentLayoutMode == LayoutMode.CLASSIC || musicPage?.needsAudio == true
+        val needsAudio = profile.performance != Performance.FAST &&
+            (currentLayoutMode == LayoutMode.CLASSIC || musicPage?.needsAudio == true)
         if (activityStarted && artView == null && mediaPlaying && hasPermission && needsAudio) {
             val started = outputMixVisualizer.start()
             if (!started) musicPage?.clearWaveform()
@@ -1160,7 +1328,7 @@ class MainActivity : Activity() {
             requestAudio = ::requestAudioTrackPermission,
             customize = { showOptions(false) }
         )
-        page.configure(profile.options, isNight())
+        page.configure(profile.effectiveOptions, isNight())
         page.configureMediaPanelActions()
         musicPage = page
         pageContainer?.addView(page, frameParams(MATCH_PARENT, MATCH_PARENT))
@@ -1188,11 +1356,7 @@ class MainActivity : Activity() {
 
     private fun arrangePanels(row: LinearLayout) {
         row.removeAllViews()
-        val indices = when (profile.order) {
-            PanelOrder.CLASSIC -> listOf(0, 1, 2)
-            PanelOrder.MUSIC_LEFT -> listOf(2, 1, 0)
-            PanelOrder.SHORTCUTS_LEFT -> listOf(1, 0, 2)
-        }
+        val indices = profile.order.slots
         val weights = listOf(1.08f, 0.82f, 1.05f)
         indices.forEachIndexed { slot, index ->
             if (slot != 0) row.addView(space(dp(18)), linearParams(dp(18), MATCH_PARENT))
@@ -1240,20 +1404,21 @@ class MainActivity : Activity() {
 
         addView(ImageButton(context).apply {
             setImageDrawable(tintedIcon(R.drawable.ic_wallpaper, Color.WHITE, 28))
-            id = R.id.personalization
-            contentDescription = getString(R.string.personalization)
+            id = R.id.desktop_scenes
+            contentDescription = getString(R.string.desktop_scenes)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = actionBackground(primary = false, radius = dp(18).toFloat())
-            setOnClickListener { showPersonalizationDialog() }
+            setOnClickListener { showScenes() }
         }, linearParams(dp(60), dp(60)))
         addView(space(dp(10)), linearParams(dp(10), dp(60)))
 
         addView(ImageButton(context).apply {
             setImageDrawable(tintedIcon(R.drawable.ic_settings, Color.WHITE, 28))
-            contentDescription = getString(R.string.car_settings)
+            id = R.id.personalization
+            contentDescription = getString(R.string.center_title)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             background = actionBackground(primary = false, radius = dp(18).toFloat())
-            setOnClickListener { shortcutManager.openCarSettings() }
+            setOnClickListener { showSettingsCenter() }
         }, linearParams(dp(60), dp(60)))
     }
 
@@ -1466,7 +1631,7 @@ class MainActivity : Activity() {
         val onMusicPage = resolvedMode == LayoutMode.MUSIC
         if (onMusicPage) ensureMusicPage()
         (pageContainer as? SwipePageContainer)?.apply {
-            motion = profile.options.motion
+            motion = profile.effectiveOptions.motion
             musicVisible = onMusicPage
         }
         classicContent.visibility = if (onMusicPage) View.GONE else View.VISIBLE
@@ -1974,7 +2139,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showAppDrawer() {
+    private fun showAppDrawer(manage: Boolean = false) {
         val appSnapshot = installedApps
         if (appSnapshot.isEmpty()) {
             LauncherToast.show(this, R.string.apps_loading)
@@ -1986,7 +2151,7 @@ class MainActivity : Activity() {
         val originalSelection = favoritesStore.current()
             .filter(installedComponents::contains)
         val selectedComponents = originalSelection.toCollection(linkedSetOf())
-        var selectionMode = false
+        var selectionMode = manage
         val appAdapter = AppGridAdapter(
             apps = appSnapshot,
             favoriteSelection = selectedComponents,
@@ -2276,7 +2441,7 @@ class MainActivity : Activity() {
             attributes = attributes.apply { dimAmount = 0.62f }
         }
         dialog.setOnShowListener {
-            if (profile.options.motion) {
+            if (profile.effectiveOptions.motion) {
                 surface.translationY = dp(16).toFloat()
                 surface.alpha = 0.7f
                 surface.animate().translationY(0f).alpha(1f).setDuration(180).start()
@@ -2748,7 +2913,7 @@ class MainActivity : Activity() {
         updateVehicleTitle()
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val dark = profile.night(hour)
-        musicPage?.configure(profile.options, dark)
+        musicPage?.configure(profile.effectiveOptions, dark)
         val greeting = when (hour) {
             in 5..11 -> R.string.welcome_morning
             in 12..17 -> R.string.welcome_day
@@ -2781,7 +2946,7 @@ class MainActivity : Activity() {
         badge.setTextColor(COLOR_BUTTON_TEXT)
         updatePageDots()
         vehicle.show(profile, accent)
-        (pageContainer as? SwipePageContainer)?.motion = profile.options.motion
+        (pageContainer as? SwipePageContainer)?.motion = profile.effectiveOptions.motion
     }
 
     private fun textView(sizeSp: Float, color: Int): TextView = TextView(this).apply {

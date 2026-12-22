@@ -38,7 +38,7 @@ internal class VehicleHeroView(
     }
 
     fun show(profile: DesktopProfile, color: Int) {
-        val next = profile.options
+        val next = profile.effectiveOptions
         val view = next.values[Option.ANGLE] ?: if (profile.rear) 1 else 0
         val mode = if (profile.carMotion && next.motion) next[Option.LIGHT] else 0
         val reload = view != requested || next[Option.COLOR] != options[Option.COLOR] ||

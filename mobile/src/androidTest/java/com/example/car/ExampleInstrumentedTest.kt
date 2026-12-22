@@ -183,26 +183,28 @@ class LauncherUiTest {
             onView(withId(R.id.desktop_car)).perform(click())
             assertEquals(true, DesktopProfile.load(context).rear)
             onView(withId(R.id.personalization)).perform(click())
-            onView(withId(R.id.desktop_settings)).perform(click())
+            onView(withId(R.id.center_general)).perform(click())
             onView(withId(R.id.desktop_owner)).perform(replaceText("Alex"))
             closeSoftKeyboard()
-            onView(withId(R.id.desktop_scenes)).perform(click())
-            onView(withText(R.string.art_space)).check(matches(isDisplayed()))
+            assertEquals("Alex", DesktopProfile.load(context).owner)
+            onView(withId(R.id.desktop_settings)).perform(click())
             onView(withId(R.id.personalization_appearance)).perform(click())
             onView(withText(R.string.built_in_wallpapers)).check(matches(isDisplayed()))
-            onView(withId(R.id.desktop_settings)).perform(click())
+            onView(withId(R.id.center_back)).perform(click())
+            onView(withText(R.string.order_music)).perform(click())
+            onView(withId(R.id.center_general)).perform(click())
             onView(withId(R.id.desktop_owner)).check(matches(withText("Alex")))
-            onView(withText(R.string.order_music)).perform(scrollTo(), click())
-            onView(withText(R.string.light_night)).perform(scrollTo(), click())
-            onView(withId(R.id.desktop_save)).perform(scrollTo(), click())
+            onView(withText(R.string.light_night)).perform(click())
+            pressBack()
             scenario.recreate()
             val profile = DesktopProfile.load(context)
             assertEquals(PanelOrder.MUSIC_LEFT, profile.order)
             assertEquals("Alex", profile.owner)
             assertEquals(Lighting.NIGHT, profile.lighting)
             onView(withId(R.id.personalization)).perform(click())
-            onView(withId(R.id.desktop_settings)).perform(click())
+            onView(withId(R.id.center_more)).perform(scrollTo(), click())
             onView(withText(R.string.desktop_restore_layout)).perform(scrollTo(), click())
+            pressBack()
             assertEquals(PanelOrder.CLASSIC, DesktopProfile.load(context).order)
             onView(withId(R.id.navigation_card)).check(matches(isDisplayed()))
         }
@@ -211,11 +213,9 @@ class LauncherUiTest {
     @Test
     fun artExitsAndNightSceneOpensMusic() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            onView(withId(R.id.personalization)).perform(click())
             onView(withId(R.id.desktop_scenes)).perform(click())
             onView(withText(R.string.art_dusk)).perform(click())
             onView(withId(R.id.desktop_art)).check(matches(isDisplayed())).perform(click())
-            onView(withId(R.id.personalization)).perform(click())
             onView(withId(R.id.desktop_scenes)).perform(click())
             onView(withText(R.string.scene_night)).perform(click())
             onView(withId(R.id.music_page)).check(matches(withContentDescription(R.string.theme_night)))
@@ -378,7 +378,7 @@ class LauncherUiTest {
             onView(withText(R.string.audio_track_styles)).perform(click())
             card(Option.PROGRESS_WAVE, 1).check(matches(isSelected()))
             card(Option.IMMERSIVE_WAVE, 2).check(matches(isSelected()))
-            assertEquals(0, DesktopProfile.load(context).options[Option.PROGRESS_WAVE])
+            assertEquals(1, DesktopProfile.load(context).options[Option.PROGRESS_WAVE])
             onView(withText(R.string.desktop_save)).perform(scrollTo(), click())
             scenario.recreate()
             openStyles()
@@ -386,7 +386,7 @@ class LauncherUiTest {
             card(Option.IMMERSIVE_WAVE, 2).check(matches(isSelected()))
             card(Option.IMMERSIVE_WAVE, 3).perform(click())
             pressBack()
-            assertEquals(2, DesktopProfile.load(context).options[Option.IMMERSIVE_WAVE])
+            assertEquals(3, DesktopProfile.load(context).options[Option.IMMERSIVE_WAVE])
         }
     }
 
@@ -413,27 +413,36 @@ class LauncherUiTest {
     fun islandSkinPickerAndPositionReset() {
         val settings = IslandSettings(context)
         val original = settings.read()
+        val enabled = settings.enabled
         try {
+            settings.enabled = false
             settings.save(IslandStyle(width = 480, x = 222, y = 160))
             ActivityScenario.launch(MainActivity::class.java).use {
                 onView(withId(R.id.personalization)).perform(click())
                 onView(withId(R.id.island_tab)).perform(click())
+                onView(withId(R.id.island_customize)).perform(click())
+                onView(withText(context.resources.getStringArray(R.array.center_island_sizes)[2])).perform(click())
+                assertEquals(680, settings.read().width)
+                onView(withText(context.resources.getStringArray(R.array.center_island_sizes)[1])).perform(click())
+                assertEquals(520, settings.read().width)
                 onView(withId(R.id.island_skin)).perform(click())
                 for (skin in IslandSkin.entries) {
                     onView(withText(skin.label)).perform(scrollTo(), click())
                     assertEquals(skin, settings.read().skin)
                 }
-                onView(withId(R.id.island_touch)).perform(click())
+                onView(withId(R.id.center_more)).perform(scrollTo(), click())
+                onView(withId(R.id.island_touch)).perform(scrollTo(), click())
                 onView(withText(R.string.island_lock)).perform(click())
                 assertEquals(true, settings.read().locked)
                 onView(withId(R.id.island_look)).perform(click())
                 onView(withId(R.id.island_reset)).perform(scrollTo(), click())
                 assertEquals(IslandStyle(skin = IslandSkin.NIGHT, locked = true), settings.read())
-                onView(withText(R.string.island_access)).perform(click())
+                onView(withText(R.string.island_access)).perform(scrollTo(), click())
                 onView(withId(R.id.island_enable)).check(matches(isDisplayed()))
             }
         } finally {
             settings.save(original)
+            settings.enabled = enabled
         }
     }
 
@@ -441,21 +450,25 @@ class LauncherUiTest {
     fun islandScheduleScrollAndAppRulesPersist() {
         val settings = IslandSettings(context)
         val original = settings.read()
+        val enabled = settings.enabled
         val rule = settings.rule
         try {
+            settings.enabled = false
             settings.save(IslandStyle())
             settings.rule = IslandRule(packages = setOf("com.android.settings"))
             ActivityScenario.launch(MainActivity::class.java).use {
                 onView(withId(R.id.personalization)).perform(click())
                 onView(withId(R.id.island_tab)).perform(click())
+                onView(withId(R.id.island_customize)).perform(click())
                 onView(withId(R.id.island_skin)).perform(click())
                 onView(withText(R.string.island_day)).perform(click())
                 onView(withText(R.string.skin_ice)).perform(scrollTo(), click())
                 onView(withText(R.string.island_night)).perform(scrollTo(), click())
                 onView(withText(R.string.skin_gold)).perform(scrollTo(), click())
-                settings.savePlacement(settings.read().active().copy(x = 310))
+                settings.savePlacement(settings.read().active(Lighting.AUTO).copy(x = 310))
                 assertEquals(IslandSkin.ICE, settings.read().skinAt(7))
                 assertEquals(IslandSkin.GOLD, settings.read().skinAt(19))
+                onView(withId(R.id.center_more)).perform(scrollTo(), click())
                 onView(withId(R.id.island_touch)).perform(scrollTo(), click())
                 onView(withText(R.string.island_scroll)).perform(click())
                 assertEquals(false, settings.read().scroll)
@@ -473,7 +486,84 @@ class LauncherUiTest {
             }
         } finally {
             settings.save(original)
+            settings.enabled = enabled
             settings.rule = rule
+        }
+    }
+
+    @Test
+    fun centerPresetsPermissionsAndResetCancellation() {
+        DesktopProfile().save(context)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            onView(withId(R.id.personalization)).perform(click())
+            onView(withId(R.id.center_music)).perform(click())
+            fun pick(array: Int, index: Int) {
+                onView(withText(context.resources.getStringArray(array)[index])).perform(scrollTo(), click())
+            }
+            pick(R.array.center_lyric_choices, 1)
+            pick(R.array.center_effect_choices, 1)
+            pick(R.array.hide_times, 4)
+            val options = DesktopProfile.load(context).options
+            assertEquals(true, LyricPreset.LARGE.matches(options))
+            assertEquals(true, MusicEffects.LIGHT.matches(options, themes.motion))
+            assertEquals(false, themes.autoHide)
+            onView(withId(R.id.center_general)).perform(click())
+            pick(R.array.center_performance_choices, 0)
+            assertEquals(false, DesktopProfile.load(context).effectiveOptions.motion)
+            onView(withId(R.id.center_permissions)).perform(scrollTo(), click())
+            onView(withText(R.string.island_usage)).check(matches(isDisplayed()))
+            pressBack()
+            onView(withText(R.string.center_backup)).perform(scrollTo(), click())
+            val before = DesktopBackup.capture(context)
+            onView(withId(R.id.center_reset)).perform(scrollTo(), click())
+            onView(withText(R.string.cancel)).perform(click())
+            assertEquals(before, DesktopBackup.capture(context))
+        }
+    }
+
+    @Test
+    fun legacyBackupLeavesNewPreferencesAloneAndInvalidSizesFail() {
+        val before = DesktopBackup.capture(context)
+        val legacy = org.json.JSONObject(before.encode()).apply {
+            put("version", 1)
+            remove("island")
+            remove("navigation")
+            getJSONObject("profile").remove("performance")
+        }
+        val decoded = DesktopBackup.decode(legacy.toString())
+        assertEquals(Performance.BALANCED, decoded.profile.performance)
+        assertEquals(null, decoded.island)
+        assertEquals(null, decoded.navigation)
+        val invalid = org.json.JSONObject(before.encode())
+        invalid.getJSONObject("island").put("width", -1)
+        assertEquals(true, runCatching { DesktopBackup.decode(invalid.toString()) }.isFailure)
+        assertEquals(before, DesktopBackup.capture(context))
+    }
+
+    @Test
+    fun backupRestoresAppFiltersPerformanceAndNavigation() {
+        val before = DesktopBackup.capture(context)
+        val target = before.copy(
+            profile = before.profile.copy(performance = Performance.FAST),
+            island = IslandBackup(
+                IslandStyle(automatic = true, daySkin = IslandSkin.ICE, width = 650, scroll = false),
+                IslandRule(IslandMode.ONLY, setOf("com.autonavi.amapauto")), false
+            ),
+            navigation = false
+        )
+        try {
+            DesktopBackup.decode(target.encode()).restore(context)
+            assertEquals(target, DesktopBackup.capture(context))
+            val legacy = org.json.JSONObject(before.encode()).apply {
+                put("version", 1)
+                remove("navigation")
+                remove("island")
+            }
+            DesktopBackup.decode(legacy.toString()).restore(context)
+            assertEquals(target.island, DesktopBackup.capture(context).island)
+            assertEquals(false, DesktopBackup.capture(context).navigation)
+        } finally {
+            before.restore(context)
         }
     }
 

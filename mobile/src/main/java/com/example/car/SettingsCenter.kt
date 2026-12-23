@@ -55,7 +55,10 @@ internal class SettingsCenter @JvmOverloads constructor(
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
     private val pages = mutableListOf<() -> View>()
     private var selected = 0
-    private var inDetail = false
+    private data class Detail(val title: Int, val view: View, val actions: View?)
+    private val stack = mutableListOf<Detail>()
+    private val offsets = mutableMapOf<Int, Int>()
+    val detailTitle get() = stack.lastOrNull()?.title
     var refreshPermissions: (() -> Unit)? = null
 
     init {
@@ -83,37 +86,56 @@ internal class SettingsCenter @JvmOverloads constructor(
             context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
             field.clearFocus()
         }
+        if (stack.isEmpty() && content.childCount > 0) {
+            offsets[selected] = content.getChildAt(0).scrollY
+        }
         refreshPermissions = null
         content.removeAllViews()
     }
 
-    fun select(index: Int = 0) {
+    fun select(index: Int = selected) {
         clearPage()
-        inDetail = false
+        stack.clear()
         selected = index
         for (i in pages.indices) {
             val item = nav.getChildAt(i) as Button
             item.mark(index == i, accent)
             item.compoundDrawables[0]?.setTint(item.currentTextColor)
         }
-        content.addView(pages[index](), -1, -1)
+        val view = pages[index]()
+        content.addView(view, -1, -1)
+        val y = offsets[index] ?: 0
+        if (y > 0) view.post { if (view.parent === content) view.scrollTo(0, y) }
     }
 
-    fun detail(title: Int, view: View) {
+    fun detail(title: Int, view: View, actions: View? = null) {
         clearPage()
-        inDetail = true
-        content.addView(control(title) { select(selected) }.apply {
-            text = context.getString(R.string.center_back, context.getString(title))
+        val page = Detail(title, view, actions)
+        stack.add(page)
+        display(page)
+    }
+
+    private fun display(page: Detail) {
+        val header = LinearLayout(context)
+        header.addView(control(page.title) { back() }.apply {
+            text = context.getString(R.string.center_back, context.getString(page.title))
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(accent)
             id = R.id.center_back
-        }, -1, px(58))
-        content.addView(view, LayoutParams(-1, 0, 1f))
+        }, LayoutParams(0, -1, 1f))
+        page.actions?.let {
+            (it.parent as? LinearLayout)?.removeView(it)
+            header.addView(it, LayoutParams(0, -1, 1.35f))
+        }
+        content.addView(header, -1, px(54))
+        content.addView(page.view, LayoutParams(-1, 0, 1f))
     }
 
     fun back(): Boolean {
-        if (!inDetail) return false
-        select(selected)
+        if (stack.isEmpty()) return false
+        clearPage()
+        stack.removeAt(stack.lastIndex)
+        if (stack.isEmpty()) select() else display(stack.last())
         return true
     }
 }

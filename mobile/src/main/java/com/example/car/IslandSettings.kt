@@ -110,6 +110,14 @@ internal class IslandSettingsView(
     private var editing = false
     private var currentTab = 0
 
+    // refresh() can render the preview immediately for an already enabled island.
+    private val demo by lazy {
+        runCatching {
+            android.graphics.BitmapFactory.decodeResource(resources, R.drawable.cover_lake_0,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 })
+        }.getOrNull()
+    }
+
     init {
         id = R.id.island_settings
         val body = LinearLayout(context).apply {
@@ -121,18 +129,6 @@ internal class IslandSettingsView(
         body.addView(tabs, -1, dp(54))
         body.addView(pages, -1, -2)
         val labels = listOf(R.string.island_access, R.string.island_skin, R.string.island_apps, R.string.center_more)
-        fun select(index: Int) {
-            currentTab = index
-            pages.removeAllViews()
-            selectButton(tabs, index)
-            when (index) {
-                0 -> permissions(pages)
-                1 -> skins(pages)
-                2 -> applications(pages)
-                else -> advanced(pages)
-            }
-            scrollTo(0, 0)
-        }
         labels.forEachIndexed { i, label ->
             tabs.addView(action { select(i) }.apply {
                 setText(label)
@@ -146,6 +142,19 @@ internal class IslandSettingsView(
                 LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(10) })
         }
         refresh()
+    }
+
+    private fun select(index: Int) {
+        currentTab = index
+        pages.removeAllViews()
+        selectButton(tabs, index)
+        when (index) {
+            0 -> permissions(pages)
+            1 -> skins(pages)
+            2 -> applications(pages)
+            else -> advanced(pages)
+        }
+        scrollTo(0, 0)
     }
 
     private fun message(body: LinearLayout, res: Int) {
@@ -199,9 +208,6 @@ internal class IslandSettingsView(
             body.addView(action(reset).apply { setText(R.string.center_reset_island) }, -1, dp(54))
         }
     }
-
-    private val demo by lazy { android.graphics.BitmapFactory.decodeResource(resources, R.drawable.cover_lake_0,
-        android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) }
 
     private fun preview(body: LinearLayout, style: IslandStyle): IslandCapsule {
         val sample = IslandCapsule(context).apply { id = R.id.island_preview }
@@ -481,8 +487,8 @@ internal class IslandSettingsView(
     }
 
     fun refresh() {
-        val allowed = Settings.canDrawOverlays(context)
-        val listening = listenerGranted()
+        val allowed = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        val listening = runCatching { listenerGranted() }.getOrDefault(false)
         fun title(res: Int, granted: Boolean) = context.getString(
             if (granted) R.string.island_authorized else R.string.island_grant, context.getString(res)
         )
@@ -491,8 +497,7 @@ internal class IslandSettingsView(
         floating.text = title(R.string.island_overlay, allowed)
         toggle.setOnCheckedChangeListener(null)
         toggle.isEnabled = allowed && listening
-        if (!toggle.isEnabled) settings.enabled = false
-        toggle.isChecked = settings.enabled
+        toggle.isChecked = toggle.isEnabled && settings.enabled
         toggle.setOnCheckedChangeListener { _, checked ->
             settings.enabled = checked
             editing = false
@@ -501,6 +506,6 @@ internal class IslandSettingsView(
         }
         tabs.visibility = if (editing || toggle.isChecked) VISIBLE else GONE
         if (tabs.visibility == GONE) currentTab = 0
-        tabs.getChildAt(currentTab).performClick()
+        select(currentTab)
     }
 }

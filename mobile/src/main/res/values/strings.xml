@@ -199,7 +199,7 @@
     <string name="status_storage">可用存储</string>
     <string name="status_bytes">%1$s / %2$s</string>
     <string name="status_wifi">Wi-Fi</string>
-    <string name="status_bt">蓝牙音频</string>
+    <string name="status_bt">蓝牙输出设备</string>
     <string name="status_on">已连接</string>
     <string name="status_off">未连接</string>
     <string name="status_unknown">不可用</string>
@@ -298,7 +298,6 @@
     <string name="meter_summary">%1$s　·　%2$s　·　%3$d 秒　·　%4$d 次采样</string>
     <string name="meter_audio">媒体会话</string>
     <string name="meter_guidance">高德引导</string>
-    <string name="meter_oem">原厂组件</string>
     <string name="meter_wait">等待本次采集数据</string>
     <string name="meter_none">未发现公开媒体会话</string>
     <string name="meter_denied">缺少通知使用权</string>
@@ -308,14 +307,11 @@
     <string name="meter_paused">暂停</string>
     <string name="meter_idle">未检测到播放</string>
     <string name="meter_other">状态码 %1$d</string>
-    <string name="meter_previous">%1$s\n最近播放　%2$s</string>
     <string name="meter_nav_info">引导 10001 × %1$d　状态 10019 × %2$d\nTYPE %3$s　ICON %4$s　STATE %5$s\n当前　%6$s\n下一　%7$s\n%8$s\n%9$s</string>
     <string name="meter_nav_off">导航监听已关闭，请在导航诊断中开启</string>
     <string name="meter_found">已安装</string>
     <string name="meter_disabled">已停用</string>
     <string name="meter_missing">未发现或不可见</string>
-    <string name="meter_oem_info">仪表组件　%1$s\n导航组件　%2$s\n高德版本　%3$s\n蓝牙音频　%4$s\n系统媒体音频　%5$s\n仪表显示　需目视确认</string>
-    <string name="meter_note">仅记录本次桌面会话内的观测数据。场景为手动标记，原厂系统可能不公开电台或蓝牙曲目信息。</string>
     <string name="meter_snapshot">%1$s　·　%2$s</string>
     <string name="meter_age">上次有效引导　%1$d 秒前</string>
     <string name="skin_black">曜石黑</string>

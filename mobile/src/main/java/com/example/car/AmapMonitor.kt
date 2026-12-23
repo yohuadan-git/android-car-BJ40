@@ -28,7 +28,7 @@ internal class AmapMonitor(private val context: Context, private val changed: ()
     private var expired = false
     private val counts = linkedMapOf<Int, Int>()
     private var visible = false
-    var onSample: ((Int, Int?, Int?, Int?, AmapGuide?) -> Unit)? = null
+    var onSample: ((NavReading) -> Unit)? = null
     var diagnostics: (() -> Unit)? = null
 
     val enabled get() = listening
@@ -58,7 +58,7 @@ internal class AmapMonitor(private val context: Context, private val changed: ()
                     road = fields.text("curRoadName")
                     roadAt = now
                 }
-                onSample?.invoke(type, lastMode, icon, lastState, guide)
+                onSample?.invoke(NavReading(type, lastMode, icon, lastState, guide, extras.schema()))
                 lastAt = now
                 lastType = type
                 if (counts.size < 24 || type in counts) counts[type] = (counts[type] ?: 0) + 1

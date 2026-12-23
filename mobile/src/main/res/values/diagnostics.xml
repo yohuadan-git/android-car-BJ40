@@ -1,0 +1,43 @@
+<resources>
+    <item name="meter_export" type="id" />
+    <item name="meter_inventory" type="id" />
+    <item name="meter_marks" type="id" />
+    <item name="meter_details" type="id" />
+    <string name="diag_summary_title">轻行桌面 %1$s · 仪表联动诊断 V2（用户标记场景，仪表结果仅供对照）</string>
+    <string name="diag_summary_row">%1$s　%2$d 秒　%3$d 次采样　末次 %4$d 个会话　有效引导 %5$d 条　人工标记 %6$d 条</string>
+    <string name="diag_privacy">仅导出本次各场景的诊断数据、组件和字段结构，不含歌曲名、路线、通知正文或设备序列号。未发现不等于未安装。</string>
+    <string name="diag_export">导出全部 ZIP</string>
+    <string name="diag_exporting">正在保存…</string>
+    <string name="diag_saved">诊断报告已保存</string>
+    <string name="diag_failed">无法保存，请检查文件选择器、存储空间或 U 盘后重试</string>
+    <string name="diag_cancel">已取消导出，采集结果保留</string>
+    <string name="diag_scan">检测原厂组件</string>
+    <string name="diag_refresh">重新检测</string>
+    <string name="diag_scanning">正在检测…</string>
+    <string name="diag_back">返回采集</string>
+    <string name="diag_scan_note">只读查询可见的导航、仪表、媒体和腾讯相关包。保留记录不等于可恢复，组件启用不代表正在运行。腾讯随行的具体包名待核实。</string>
+    <string name="diag_retained">保留记录 · 当前用户未安装</string>
+    <string name="diag_denied">权限受限</string>
+    <string name="diag_audio">音频检测</string>
+    <string name="diag_audio_status">蓝牙输出　%1$s\n手机连接　无法确认\n系统媒体播放　%2$s\n输出类型　%3$s</string>
+    <string name="diag_detected">检测到</string>
+    <string name="diag_absent">未检测到</string>
+    <string name="diag_unknown">未知</string>
+    <string name="diag_controls">声明操作　%1$s</string>
+    <string name="diag_none">未声明</string>
+    <string name="diag_partial">部分会话读取受限</string>
+    <string name="diag_sessions">全部会话 · %1$d</string>
+    <string name="diag_mark">仪表标记 · %1$d</string>
+    <string name="diag_mark_hint">驻车目视确认后点选。每次记录当前场景和采集相对时间，可多次标记。</string>
+    <string name="diag_marked">已记录　%1$s · %2$d 秒</string>
+    <string name="diag_app">测试时前台</string>
+    <string name="diag_result">仪表实际显示</string>
+    <string-array name="diag_apps"><item>高德前台</item><item>轻行桌面</item><item>原厂桌面</item></string-array>
+    <string-array name="diag_results"><item>正常显示</item><item>导航未开启</item><item>上一音源</item><item>异常</item><item>未确认</item></string-array>
+    <string-array name="diag_commands"><item>播放</item><item>暂停</item><item>切换</item><item>停止</item><item>上一首</item><item>下一首</item><item>快进</item><item>快退</item><item>定位</item><item>评分</item><item>队列</item></string-array>
+    <string name="diag_detail">%1$s\n状态 %2$s　操作码 %3$s\n%4$s\n进度 / 时长（毫秒） %5$s / %6$s　状态更新距今 %7$s 毫秒\n音频用途 / 内容类型 %8$s / %9$s\n媒体字段　%10$s\n扩展字段　%11$s</string>
+    <string name="diag_valid">有效 %1$d　丢弃 %2$d　%3$.2f 次/秒</string>
+    <string name="diag_nav_fields">广播计数　%1$s\n字段　%2$s</string>
+    <string name="diag_output_hint">驻车采集 · 90 秒自动定格。导出时冻结本页并合并全部场景，隐去曲名和路线。</string>
+    <string name="diag_count">已采集 %1$d / 4</string>
+</resources>

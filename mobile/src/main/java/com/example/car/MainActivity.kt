@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     private lateinit var nightShade: View
     private lateinit var heroLabel: TextView
     private var meterPanel: MeterPanel? = null
+    private var pendingReport: DiagnosticReport? = null
     private val navigation by lazy { AmapMonitor(this, ::renderGuide) }
     private lateinit var routeTitle: TextView
     private lateinit var routeHint: TextView
@@ -335,6 +336,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         // Dialog 的窗口挂在 WindowManager 上，Activity 销毁前不主动关闭会报 WindowLeaked。
+        confirmation?.dismiss()
         runCatching { activeDialog?.dismiss() }
         activeDialog = null
         meterPanel?.stop()
@@ -379,6 +381,30 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == EXPORT_DIAGNOSTICS) {
+            val report = pendingReport
+            pendingReport = null
+            val destination = data?.data
+            if (resultCode != RESULT_OK || destination == null) {
+                LauncherToast.show(this, R.string.diag_cancel)
+            } else if (report == null) {
+                LauncherToast.show(this, R.string.diag_failed)
+            } else {
+                LauncherToast.show(this, R.string.diag_exporting)
+                appLoader.execute {
+                    val written = runCatching {
+                        requireNotNull(contentResolver.openOutputStream(destination, "wt")).use {
+                            report.write(applicationContext, it)
+                        }
+                    }.isSuccess
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed) LauncherToast.show(this,
+                            if (written) R.string.diag_saved else R.string.diag_failed)
+                    }
+                }
+            }
+            return
+        }
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (requestCode == IMPORT_CONFIG || requestCode == EXPORT_CONFIG) {
@@ -414,6 +440,10 @@ class MainActivity : Activity() {
                         profile = profile.copy(options = profile.options.with(Option.BACKGROUND, 1))
                         profile.save(this)
                         musicPage?.configure(profile.effectiveOptions, isNight(), true)
+                        if (center?.detailTitle == R.string.music_setup) {
+                            center?.back()
+                            showOptions(false)
+                        }
                     }
                     LauncherToast.show(this, if (ok) R.string.music_background_set else R.string.wallpaper_failed)
                 }
@@ -443,6 +473,7 @@ class MainActivity : Activity() {
                 }
 
                 wallpaperStore.save(uri)
+                refreshWallpaper?.invoke()
                 previousUri?.takeIf { it != uri }?.let(::releaseWallpaperPermission)
                 wallpaperView.setImageBitmap(bitmap)
                 wallpaperView.visibility = View.VISIBLE
@@ -481,10 +512,10 @@ class MainActivity : Activity() {
 
     private fun showSystemStatus() {
         val controls = DesktopControls(this, accent)
-        val dialog = createLauncherDialog(R.string.status_title, R.string.status_hint,
+        val section = section(R.string.status_title, R.string.status_hint,
             R.drawable.ic_settings, controls, 0.66f, 0.86f)
         controls.status(status.snapshot()) { choice ->
-            dialog.dismiss()
+            if (center == null) section.close()
             when (choice) {
                 R.string.meter_title -> showMeterDiagnostics()
                 R.string.nav_diagnostics -> showNavigationDiagnostics()
@@ -494,7 +525,7 @@ class MainActivity : Activity() {
                     .onFailure { LauncherToast.show(this, R.string.app_unavailable) }
             }
         }
-        dialog.show()
+        section.show()
     }
 
     private fun showOptions(garage: Boolean) {
@@ -509,7 +540,7 @@ class MainActivity : Activity() {
             addView(preview, linearParams(0, dp(264), 0.9f).apply { marginEnd = dp(24) })
             addView(controls, linearParams(0, MATCH_PARENT, 1.45f))
         }
-        val dialog = createLauncherDialog(
+        val section = section(
             if (garage) R.string.garage_title else R.string.music_setup,
             if (garage) R.string.garage_hint else R.string.music_setup_hint,
             if (garage) R.drawable.ic_home else R.drawable.ic_music, body, 0.84f, if (garage) 0.78f else 0.81f,
@@ -529,13 +560,13 @@ class MainActivity : Activity() {
         controls.customize(initial, garage, { options ->
             preview?.show(profile.copy(options = options, carMotion = true), accent)
         }, {
-            dialog.dismiss()
+            if (center == null) section.close()
             openWallpaperPicker(MUSIC_PHOTO)
         }, tabs, musicPage?.waveColor ?: accent, detectedName, ::commit) {
-            dialog.dismiss()
+            section.close()
             status.display(getString(R.string.status_applied))
         }
-        dialog.show()
+        section.show()
     }
 
     private fun isNight() = profile.night(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
@@ -672,8 +703,7 @@ class MainActivity : Activity() {
     }
 
     private fun confirmRestore(backup: DesktopBackup) {
-        activeDialog?.dismiss()
-        activeDialog = android.app.AlertDialog.Builder(this)
+        confirmation = android.app.AlertDialog.Builder(this)
             .setTitle(R.string.desktop_import)
             .setMessage(getString(R.string.backup_prompt, backup.favorites.size,
                 backup.musicPackage.ifBlank { getString(R.string.backup_no_app) }))
@@ -691,6 +721,25 @@ class MainActivity : Activity() {
     }
 
     private var center: SettingsCenter? = null
+    private var confirmation: Dialog? = null
+    private var refreshWallpaper: (() -> Unit)? = null
+
+    private class Section(val show: () -> Unit, val close: () -> Unit)
+
+    // Desktop shortcuts use their original dialog. Inside settings, keep the same window.
+    private fun section(
+        titleRes: Int, subtitleRes: Int, iconRes: Int, content: View,
+        widthFraction: Float = 0.9f, heightFraction: Float = 0.84f, headerActions: View? = null
+    ): Section {
+        val host = center
+        if (host != null) return Section(
+            { host.detail(titleRes, content, headerActions) },
+            { host.back() }
+        )
+        val dialog = createLauncherDialog(titleRes, subtitleRes, iconRes, content,
+            widthFraction, heightFraction, headerActions)
+        return Section(dialog::show, dialog::dismiss)
+    }
 
     private fun openOverlaySettings() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
@@ -749,9 +798,12 @@ class MainActivity : Activity() {
             .setTitle(title)
             .setMessage(if (title == R.string.center_reset) R.string.center_reset_hint else R.string.center_reset_module)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(title) { _, _ -> reset() }
+            .setPositiveButton(title) { _, _ ->
+                reset()
+                if (title != R.string.center_reset) center?.select()
+            }
             .create()
-        activeDialog = dialog
+        confirmation = dialog
         dialog.show()
     }
 
@@ -788,22 +840,18 @@ class MainActivity : Activity() {
         dialog.setOnKeyListener { _, key, event ->
             key == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && panel.back()
         }
-        fun leave(action: () -> Unit) {
-            dialog.dismiss()
-            action()
-        }
         fun page(build: SettingsList.() -> Unit) = SettingsList(this, accent).apply(build)
         fun labels(array: Int) = resources.getStringArray(array).toList()
         panel.tab(R.id.desktop_settings, R.string.center_desktop, R.drawable.ic_home) {
             page {
                 layouts(profile.order) { saveProfile(profile.copy(order = it)) }
                 entry(R.string.wallpaper_and_audio, viewId = R.id.personalization_appearance) {
-                    panel.detail(R.string.wallpaper_and_audio, wallpaperSettings(dialog))
+                    panel.detail(R.string.wallpaper_and_audio, wallpaperSettings())
                 }
                 entry(R.string.favorites, getString(R.string.center_count, favoritesStore.current().size, FAVORITES_LIMIT)) {
-                    leave { showAppDrawer(manage = true) }
+                    showAppDrawer(manage = true)
                 }
-                entry(R.string.garage_title, vehicleTitle.text.toString()) { leave { showOptions(true) } }
+                entry(R.string.garage_title, vehicleTitle.text.toString()) { showOptions(true) }
                 entry(R.string.center_more, viewId = R.id.center_more) {
                     panel.detail(R.string.center_more, page {
                         toggle(R.string.desktop_tint, profile.adaptiveColor) {
@@ -833,12 +881,9 @@ class MainActivity : Activity() {
                 val source = if (musicAppStore.follow) getString(R.string.music_auto)
                     else installedApps.firstOrNull { it.component.packageName == pkg }?.label
                         ?: pkg ?: getString(R.string.backup_no_app)
-                entry(R.string.center_source, source) { leave(::showMusicAppSelector) }
+                entry(R.string.center_source, source) { showMusicAppSelector() }
                 entry(R.string.music_themes, getString(options.theme(isNight(), store.theme).label)) {
-                    leave {
-                        applyLayoutMode(LayoutMode.MUSIC, true)
-                        musicPage?.showPicker()
-                    }
+                    panel.detail(R.string.music_themes, settingsThemes(store))
                 }
                 choose(R.string.center_lyrics, labels(R.array.center_lyric_choices),
                     LyricPreset.entries.indexOfFirst { it.matches(options) }) {
@@ -855,18 +900,16 @@ class MainActivity : Activity() {
                     store.autoHide = it != 4
                     saveProfile(profile.copy(options = profile.options.with(Option.DELAY, it)), refreshMusic = true)
                 }
-                entry(R.string.center_more, getString(R.string.center_advanced)) { leave { showOptions(false) } }
+                entry(R.string.center_more, getString(R.string.center_advanced)) { showOptions(false) }
                 if (!profile.effectiveOptions.motion) note(R.string.center_fast_hint)
                 entry(R.string.center_reset_music) {
-                    leave {
-                        confirmReset(R.string.center_reset_music) {
-                            store.theme = MusicTheme.WILDERNESS
-                            store.motion = true
-                            store.autoHide = true
-                            val keep = profile.options.values.filterKeys { it.ordinal < Option.SIZE.ordinal }
-                            val defaults = MusicEffects.LIGHT.applyTo(profile.options.copy(values = keep))
-                            saveProfile(profile.copy(options = defaults), refreshMusic = true)
-                        }
+                    confirmReset(R.string.center_reset_music) {
+                        store.theme = MusicTheme.WILDERNESS
+                        store.motion = true
+                        store.autoHide = true
+                        val keep = profile.options.values.filterKeys { it.ordinal < Option.SIZE.ordinal }
+                        val defaults = MusicEffects.LIGHT.applyTo(profile.options.copy(values = keep))
+                        saveProfile(profile.copy(options = defaults), refreshMusic = true)
                     }
                 }
             }
@@ -874,10 +917,8 @@ class MainActivity : Activity() {
         panel.tab(R.id.island_tab, R.string.island_title, R.drawable.ic_music_heart) {
             val island = IslandSettingsView(this, accent, ::hasNotificationAccess, ::openMediaAccessSettings,
                 ::openOverlaySettings) {
-                leave {
-                    confirmReset(R.string.center_reset_island) {
-                        IslandBackup(IslandStyle(), IslandRule(), false).restore(this)
-                    }
+                confirmReset(R.string.center_reset_island) {
+                    IslandBackup(IslandStyle(), IslandRule(), false).restore(this)
                 }
             }
             panel.refreshPermissions = island::refresh
@@ -899,10 +940,10 @@ class MainActivity : Activity() {
                 entry(R.string.center_backup) {
                     panel.detail(R.string.center_backup, page {
                         note(R.string.center_backup_hint)
-                        entry(R.string.desktop_export) { leave { chooseBackup(false) } }
-                        entry(R.string.desktop_import) { leave { chooseBackup(true) } }
+                        entry(R.string.desktop_export) { chooseBackup(false) }
+                        entry(R.string.desktop_import) { chooseBackup(true) }
                         entry(R.string.center_reset, viewId = R.id.center_reset) {
-                            leave { confirmReset(R.string.center_reset, ::restoreDefaults) }
+                            confirmReset(R.string.center_reset, ::restoreDefaults)
                         }
                     })
                 }
@@ -928,16 +969,54 @@ class MainActivity : Activity() {
                 }
                 val metrics = resources.displayMetrics
                 entry(R.string.center_diagnostics, getString(R.string.center_device, Build.MODEL,
-                    Build.VERSION.RELEASE, metrics.widthPixels, metrics.heightPixels)) { leave(::showSystemStatus) }
-                entry(R.string.nav_diagnostics) { leave(::showNavigationDiagnostics) }
-                entry(R.string.meter_title) { leave(::showMeterDiagnostics) }
+                    Build.VERSION.RELEASE, metrics.widthPixels, metrics.heightPixels)) { showSystemStatus() }
+                entry(R.string.nav_diagnostics) { showNavigationDiagnostics() }
+                entry(R.string.meter_title) { showMeterDiagnostics() }
             }
         }
         panel.select()
         dialog.show()
     }
 
-    private fun wallpaperSettings(dialog: Dialog): View {
+    private fun settingsThemes(store: MusicThemeStore): View {
+        val grid = GridLayout(this).apply { columnCount = 4 }
+        val slot = if (isNight()) Option.NIGHT else Option.DAY
+        val scheduled = profile.options[slot] in MusicTheme.visibleKeys.drop(1)
+        val tiles = mutableListOf<View>()
+        fun highlight() {
+            val chosen = profile.options.theme(isNight(), store.theme)
+            tiles.forEachIndexed { i, tile -> stylePersonalizationTile(tile, MusicTheme.visible[i] == chosen) }
+        }
+        MusicTheme.visible.forEachIndexed { i, theme ->
+            val tile = createPersonalizationTile(theme.label, ImageView(this).apply {
+                setImageResource(theme.preview)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, 116)
+            tiles.add(tile)
+            tile.setOnClickListener {
+                if (scheduled) {
+                    saveProfile(profile.copy(options = profile.options.with(slot, theme.ordinal + 1)))
+                } else {
+                    store.theme = theme
+                    musicPage?.configure(profile.effectiveOptions, isNight(), true)
+                }
+                highlight()
+            }
+            addPersonalizationTile(grid, tile, i, 4)
+        }
+        highlight()
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(textView(18f, accent).apply {
+                setText(if (scheduled) slot.title else R.string.use_default)
+                gravity = Gravity.CENTER_VERTICAL
+            }, MATCH_PARENT, dp(46))
+            addView(grid, MATCH_PARENT, dp(352))
+        }
+        return ScrollView(this).apply { addView(body) }
+    }
+
+    private fun wallpaperSettings(): View {
         val wallpaperOptions = listOf(
             WallpaperSelection.AURORA to R.string.wallpaper_aurora,
             WallpaperSelection.MIDNIGHT to R.string.wallpaper_midnight,
@@ -1054,7 +1133,6 @@ class MainActivity : Activity() {
             }
         }
         localTile.setOnClickListener {
-            dialog.dismiss()
             openWallpaperPicker()
         }
         trackOptions.forEach { (style, _) ->
@@ -1066,6 +1144,10 @@ class MainActivity : Activity() {
             }
         }
         refreshSelection()
+        content.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) { refreshWallpaper = ::refreshSelection }
+            override fun onViewDetachedFromWindow(v: View) { refreshWallpaper = null }
+        })
         return content
     }
 
@@ -1503,17 +1585,30 @@ class MainActivity : Activity() {
         addView(createFavoritesPanel(), linearParams(MATCH_PARENT, 0, 0.92f))
     }
 
-    private fun showMeterDiagnostics() {
-        val panel = meterPanel ?: MeterPanel(this, navigation, ::hasNotificationAccess).also { meterPanel = it }
-        (panel.parent as? ViewGroup)?.removeView(panel)
-        val dialog = createLauncherDialog(R.string.meter_title, R.string.meter_hint,
-            R.drawable.ic_navigation, panel, 0.94f, 0.94f)
-        dialog.setOnDismissListener {
-            panel.stop()
-            if (activeDialog === dialog) activeDialog = null
+    @Suppress("DEPRECATION")
+    private fun exportReport(report: DiagnosticReport) {
+        if (pendingReport != null) return
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "BJ40-Diagnostic-$stamp.zip")
         }
+        pendingReport = report
+        runCatching { startActivityForResult(intent, EXPORT_DIAGNOSTICS) }.onFailure {
+            pendingReport = null
+            LauncherToast.show(this, R.string.diag_failed)
+        }
+    }
+
+    private fun showMeterDiagnostics() {
+        val panel = meterPanel ?: MeterPanel(this, navigation, ::hasNotificationAccess, appLoader, ::exportReport)
+            .also { meterPanel = it }
+        (panel.parent as? ViewGroup)?.removeView(panel)
+        val section = section(R.string.meter_title, R.string.meter_hint,
+            R.drawable.ic_navigation, panel, 0.94f, 0.94f)
         panel.foreground(true)
-        dialog.show()
+        section.show()
     }
 
     private fun showNavigationDiagnostics() {
@@ -1538,7 +1633,7 @@ class MainActivity : Activity() {
         actions.addView(dialogActionButton(R.string.meter_title, false).apply {
             id = R.id.meter_open
             setOnClickListener {
-                activeDialog?.dismiss()
+                if (center == null) activeDialog?.dismiss()
                 showMeterDiagnostics()
             }
         }, linearParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(16) })
@@ -1546,18 +1641,22 @@ class MainActivity : Activity() {
             setOnClickListener { shortcutManager.openAmap() }
         }, linearParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(16) })
         panel.addView(actions, linearParams(MATCH_PARENT, dp(58)))
-        val dialog = createLauncherDialog(R.string.nav_diagnostics, R.string.nav_test_hint,
+        val section = section(R.string.nav_diagnostics, R.string.nav_test_hint,
             R.drawable.ic_navigation, panel, 0.76f, 0.82f)
-        navigation.diagnostics = {
+        val update: () -> Unit = {
             report.text = navigation.report()
             toggle.setText(if (navigation.enabled) R.string.nav_stop else R.string.nav_start)
         }
-        dialog.setOnDismissListener {
-            navigation.diagnostics = null
-            if (activeDialog === dialog) activeDialog = null
-        }
-        navigation.diagnostics?.invoke()
-        dialog.show()
+        panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                navigation.diagnostics = update
+                update()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                if (navigation.diagnostics === update) navigation.diagnostics = null
+            }
+        })
+        section.show()
     }
 
     private fun renderGuide() {
@@ -2167,7 +2266,7 @@ class MainActivity : Activity() {
             background = roundedBackground(COLOR_CARD, dp(18).toFloat())
         }
         val grid = GridView(this).apply {
-            numColumns = APP_DRAWER_COLUMNS
+            numColumns = if (manage) MUSIC_SELECTOR_COLUMNS else APP_DRAWER_COLUMNS
             horizontalSpacing = dp(10)
             verticalSpacing = dp(12)
             setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -2200,7 +2299,7 @@ class MainActivity : Activity() {
                 topMargin = dp(4)
             })
         }
-        val dialog = createLauncherDialog(
+        val section = section(
             titleRes = R.string.all_apps,
             subtitleRes = R.string.pin_app,
             iconRes = R.drawable.ic_apps,
@@ -2242,7 +2341,7 @@ class MainActivity : Activity() {
                     toggleSelection(app)
                 } else {
                     launch(app)
-                    dialog.dismiss()
+                    section.close()
                 }
             }
         }
@@ -2271,10 +2370,11 @@ class MainActivity : Activity() {
                 favoritesStore.save(selectedComponents.toList())
                 renderFavorites()
                 LauncherToast.show(this, R.string.favorites_updated)
-                dialog.dismiss()
+                section.close()
             }
         }
         cancelSelectionButton.setOnClickListener {
+            if (manage) return@setOnClickListener section.close()
             selectedComponents.clear()
             selectedComponents.addAll(originalSelection)
             selectionMode = false
@@ -2300,7 +2400,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(text: Editable?) = Unit
         })
         updateSelectionUi()
-        dialog.show()
+        section.show()
     }
 
     private fun showMusicAppSelector() {
@@ -2327,7 +2427,7 @@ class MainActivity : Activity() {
             adapter = AppGridAdapter(candidates, selectedPackage)
         }
         body.addView(grid, linearParams(MATCH_PARENT, 0, 1f))
-        val dialog = createLauncherDialog(
+        val section = section(
             titleRes = R.string.select_music_app,
             subtitleRes = R.string.media_hint,
             iconRes = R.drawable.ic_music,
@@ -2341,7 +2441,7 @@ class MainActivity : Activity() {
                 lastPlayer = null
             }
             musicAppStore.follow = checked
-            dialog.dismiss()
+            section.close()
             connectToMediaSession()
             if (checked && !hasNotificationAccess()) openMediaAccessSettings()
         }
@@ -2350,11 +2450,11 @@ class MainActivity : Activity() {
             musicAppStore.follow = false
             lastPlayer = null
             musicAppStore.select(selected.component.packageName)
-            dialog.dismiss()
+            section.close()
             connectToMediaSession()
             LauncherToast.show(this, getString(R.string.music_app_selected, selected.label))
         }
-        dialog.show()
+        section.show()
     }
 
     private fun dialogActionButton(textRes: Int, primary: Boolean): Button = Button(this).apply {
@@ -3119,6 +3219,7 @@ class MainActivity : Activity() {
     private companion object {
         const val ENABLE_MUSIC = true
         const val MUSIC_PHOTO = 1110
+        const val EXPORT_DIAGNOSTICS = 1103
         const val EXPORT_CONFIG = 1101
         const val IMPORT_CONFIG = 1102
         const val WALLPAPER_REQUEST_CODE = 1001

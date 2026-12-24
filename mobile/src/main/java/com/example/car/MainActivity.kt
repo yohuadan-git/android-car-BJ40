@@ -93,6 +93,8 @@ class MainActivity : Activity() {
     private lateinit var nightShade: View
     private lateinit var heroLabel: TextView
     private var meterPanel: MeterPanel? = null
+    private var photoRequest = 0
+    private var reopenGeneral = false
     private var pendingReport: DiagnosticReport? = null
     private val navigation by lazy { AmapMonitor(this, ::renderGuide) }
     private lateinit var routeTitle: TextView
@@ -102,6 +104,14 @@ class MainActivity : Activity() {
     private lateinit var navigationButton: Button
     private lateinit var navigationLabel: TextView
     private val secondaryActions = mutableListOf<Button>()
+    private val screen by lazy {
+        val config = resources.configuration
+        if (!CarPlatform.universal) ScreenLayout.WIDE
+        else screenLayout(config.screenWidthDp, config.screenHeightDp, requestedLayout())
+    }
+    private val stacked get() = screen != ScreenLayout.WIDE
+    private val compact get() = screen == ScreenLayout.COMPACT
+    private val favoriteColumns get() = if (stacked) FAVORITES_LIMIT else FAVORITES_COLUMNS
     private lateinit var panels: List<View>
     private var artView: View? = null
     private var artDate: TextView? = null
@@ -225,6 +235,20 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        if (!CarPlatform.universal) return
+        val config = base.resources.configuration
+        val dpi = launcherDensity(config.screenWidthDp, config.screenHeightDp, config.densityDpi)
+        if (dpi != config.densityDpi) {
+            applyOverrideConfiguration(android.content.res.Configuration().apply {
+                densityDpi = dpi
+                screenWidthDp = config.screenWidthDp * config.densityDpi / dpi
+                screenHeightDp = config.screenHeightDp * config.densityDpi / dpi
+            })
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         profile = DesktopProfile.load(this)
@@ -244,6 +268,14 @@ class MainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setContentView(createHomeView())
         renderFavorites()
+        if (CarPlatform.universal && savedInstanceState?.getBoolean("return_general") == true) {
+            foreground.post { if (!isFinishing && !isDestroyed) showSettingsCenter(general = true) }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (reopenGeneral) outState.putBoolean("return_general", true)
     }
 
     override fun onStart() {
@@ -251,7 +283,7 @@ class MainActivity : Activity() {
         activityStarted = true
         navigation.foreground(true)
         meterPanel?.foreground(true)
-        if (navPrefs.getBoolean("listen", true)) navigation.start()
+        if (useAmap() && navPrefs.getBoolean("listen", true)) navigation.start()
         MediaNotificationListener.launcherVisible(true)
         mainHandler.removeCallbacks(clockUpdater)
         mainHandler.post(clockUpdater)
@@ -268,6 +300,7 @@ class MainActivity : Activity() {
             foreground.post {
                 if (activityStarted && !isDestroyed) {
                     configureStatus()
+                    refreshNavigationTarget()
                     appLoader.execute {
                         val detected = readVehicleName(applicationContext)
                         mainHandler.post {
@@ -411,6 +444,27 @@ class MainActivity : Activity() {
             transferBackup(uri, requestCode == IMPORT_CONFIG)
             return
         }
+        if (requestCode == VEHICLE_PHOTO && CarPlatform.universal) {
+            val token = ++photoRequest
+            appLoader.execute {
+                val saved = runCatching {
+                    val bitmap = requireNotNull(decodeWallpaperBitmap(uri, 1080, 540))
+                    val temp = java.io.File(filesDir, "vehicle-temp.jpg")
+                    temp.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+                    check(temp.renameTo(vehicleFile()))
+                }.isSuccess
+                mainHandler.post {
+                    if (isDestroyed || token != photoRequest) return@post
+                    if (saved) {
+                        platformPrefs().edit().putLong("photo", System.currentTimeMillis()).apply()
+                        vehicle.show(profile, accent)
+                        center?.select(0)
+                    }
+                    LauncherToast.show(this, if (saved) R.string.platform_photo_ok else R.string.wallpaper_failed)
+                }
+            }
+            return
+        }
         if (requestCode != WALLPAPER_REQUEST_CODE && requestCode != MUSIC_PHOTO) return
         val readPermissionGranted =
             data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
@@ -552,6 +606,10 @@ class MainActivity : Activity() {
                 carMotion = if (garage) options[Option.LIGHT] != 0 else profile.carMotion
             )
             if (!garage) MusicThemeStore(this).autoHide = options[Option.DELAY] != 4
+            if (garage && CarPlatform.universal && (options[Option.ANGLE] != profile.options[Option.ANGLE] ||
+                    options[Option.COLOR] != profile.options[Option.COLOR])) {
+                removeVehiclePhoto()
+            }
             saveProfile(updated)
         }
         val initial = if (garage) profile else profile.copy(
@@ -661,7 +719,7 @@ class MainActivity : Activity() {
         val intent = Intent(action).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = if (importing) "*/*" else "application/json"
-            if (!importing) putExtra(Intent.EXTRA_TITLE, "BJ40-launcher.json")
+            if (!importing) putExtra(Intent.EXTRA_TITLE, "${CarPlatform.filePrefix}-launcher.json")
         }
         runCatching { startActivityForResult(intent, if (importing) IMPORT_CONFIG else EXPORT_CONFIG) }
             .onFailure { LauncherToast.show(this, R.string.backup_failed) }
@@ -809,6 +867,11 @@ class MainActivity : Activity() {
 
     private fun restoreDefaults() {
         val old = wallpaperStore.load()
+        if (CarPlatform.universal) {
+            photoRequest++
+            platformPrefs().edit().clear().apply()
+            appLoader.execute { vehicleFile().delete() }
+        }
         appLoadGeneration++
         wallpaperLoadVersion++
         DesktopBackup(
@@ -828,7 +891,169 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun showSettingsCenter() {
+    private fun removeVehiclePhoto() {
+        photoRequest++
+        platformPrefs().edit().remove("photo").apply()
+        appLoader.execute { vehicleFile().delete() }
+    }
+
+    private fun chooseTarget(slot: CarShortcut?, done: () -> Unit = {}) {
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val page = section(slot?.label ?: R.string.platform_hidden, R.string.platform_hint,
+            slot?.icon ?: R.drawable.ic_apps, body)
+        val list = android.widget.ListView(this)
+        val hint = textView(18f, COLOR_TEXT_SECONDARY).apply { setText(R.string.apps_loading) }
+        body.addView(hint, MATCH_PARENT, dp(52))
+        body.addView(list, linearParams(MATCH_PARENT, 0, 1f))
+        fun save(component: ComponentName?) {
+            val key = slot ?: return
+            platformPrefs().edit().putString(key.name, component?.flattenToString()).apply()
+            if (key == CarShortcut.NAVIGATION) {
+                if (useAmap() && navPrefs.getBoolean("listen", true)) navigation.start() else navigation.stop()
+                refreshNavigationTarget()
+            }
+            refreshShortcuts()
+            done()
+            page.close()
+        }
+        if (slot != null) {
+            body.addView(dialogActionButton(R.string.platform_default, false).apply {
+                setOnClickListener { save(null) }
+            }, MATCH_PARENT, dp(54))
+        }
+        page.show()
+        appLoader.execute {
+            val targets = runCatching { applicationContext.launchTargets(slot == CarShortcut.HOME) }
+                .getOrDefault(emptyList()).filterNot { slot == null && it.component.packageName == ANDROID_SETTINGS_PACKAGE }
+            mainHandler.post {
+                if (isDestroyed || !body.isAttachedToWindow) return@post
+                hint.setText(if (targets.isEmpty()) R.string.platform_no_apps else
+                    if (slot == null) R.string.platform_hidden_hint else R.string.platform_hint)
+                val items = if (slot == null) targets.distinctBy { it.component.packageName } else targets
+                list.choiceMode = if (slot == null) android.widget.ListView.CHOICE_MODE_MULTIPLE
+                    else android.widget.ListView.CHOICE_MODE_SINGLE
+                val row = if (slot == null) android.R.layout.simple_list_item_multiple_choice
+                    else android.R.layout.simple_list_item_single_choice
+                list.adapter = android.widget.ArrayAdapter(this, row, items.map {
+                    getString(R.string.platform_target, it.label, it.component.packageName)
+                })
+                val hidden = platformPrefs().getStringSet("hidden", emptySet()).orEmpty().toMutableSet()
+                val selected = slot?.let { mappedApp(it) }
+                items.forEachIndexed { i, item ->
+                    list.setItemChecked(i, if (slot == null) item.component.packageName in hidden
+                        else item.component == selected)
+                }
+                list.setOnItemClickListener { _, _, index, _ ->
+                    val target = items[index].component
+                    if (slot != null) save(target) else {
+                        if (list.isItemChecked(index)) hidden.add(target.packageName)
+                        else hidden.remove(target.packageName)
+                        platformPrefs().edit().putStringSet("hidden", hidden.toSet()).apply()
+                        appsDirty = true
+                        appLoadGeneration++
+                        loadInstalledApps()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun platformSettings(host: SettingsCenter) {
+        val page = SettingsList(this, accent)
+        page.note(R.string.platform_hint)
+        for (slot in CarShortcut.entries) {
+            lateinit var value: TextView
+            value = page.entry(slot.label, shortcutSummary(slot)) {
+                chooseTarget(slot) { value.text = shortcutSummary(slot) }
+            }
+        }
+        page.entry(R.string.platform_hidden) { chooseTarget(null) }
+        page.toggle(R.string.platform_boot, CarPlatform.bootEnabled(this), R.id.platform_boot) {
+            platformPrefs().edit().putBoolean("boot", it).apply()
+        }
+        page.note(R.string.platform_mappings)
+        host.detail(R.string.platform_apps, page)
+    }
+
+    private fun platformGuide(host: SettingsCenter) {
+        val page = SettingsList(this, accent)
+        val metrics = resources.displayMetrics
+        page.note(R.string.platform_tips)
+        page.entry(R.string.platform_apps, getString(R.string.platform_display, metrics.widthPixels,
+            metrics.heightPixels, metrics.densityDpi, getString(screen.label))) { platformSettings(host) }
+        page.entry(R.string.center_permissions) { permissionsPage(host) }
+        page.entry(R.string.center_home) { external(Intent(Settings.ACTION_HOME_SETTINGS)) }
+        page.entry(R.string.center_finished_setup) {
+            platformPrefs().edit().putBoolean("guided", true).apply()
+            host.select(0)
+        }
+        host.detail(R.string.platform_guide, page)
+    }
+
+    internal fun selectNavigationApp() {
+        chooseTarget(CarShortcut.NAVIGATION)
+    }
+
+    private fun refreshNavigationTarget() {
+        if (!CarPlatform.universal) return
+        val amap = useAmap()
+        val missing = mappedApp(CarShortcut.NAVIGATION) == null &&
+            appRepository.installedLaunchablePackages.isNotEmpty() &&
+            AMAP_PACKAGE !in appRepository.installedLaunchablePackages
+        navigationButton.setText(when {
+            missing -> R.string.platform_picker
+            amap -> R.string.amap_open_full
+            else -> R.string.platform_open
+        })
+        if (!amap || navigation.current == null) {
+            lastGuide = null
+            routeTitle.text = if (missing) getString(R.string.platform_nav) else shortcutSummary(CarShortcut.NAVIGATION)
+            routeHint.setText(when {
+                missing -> R.string.platform_choose_nav
+                amap -> R.string.dashboard_navigation_hint
+                else -> R.string.platform_map_hint
+            })
+            navigationLabel.setText(R.string.dashboard_navigation_status)
+        } else renderGuide()
+    }
+
+    private val shortcutBar by lazy { LinearLayout(this) }
+
+    private fun refreshShortcuts() {
+        if (!CarPlatform.universal) return
+        secondaryActions.removeAll { it.parent === shortcutBar }
+        shortcutBar.removeAllViews()
+        fun add(label: Int, icon: Int, click: () -> Unit) {
+            val button = quickActionButton(label, icon, action = click).apply {
+                setSingleLine()
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                textSize = 16f
+            }
+            shortcutBar.addView(button, linearParams(0, MATCH_PARENT, 1f).apply { marginEnd = dp(6) })
+        }
+        add(if (mappedApp(CarShortcut.HOME) == null) R.string.platform_home else R.string.factory_launcher,
+            R.drawable.ic_home) { shortcutManager.openFactoryLauncher() }
+        for (slot in listOf(CarShortcut.BLUETOOTH, CarShortcut.RADIO, CarShortcut.PHONE)) {
+            val component = mappedApp(slot) ?: continue
+            add(slot.label, slot.icon) {
+                runCatching { launchMapped(slot, component) }
+                    .onFailure { LauncherToast.show(this, R.string.platform_missing) }
+            }
+        }
+        if (shortcutBar.childCount >= 3) {
+            for (i in 0 until shortcutBar.childCount) {
+                (shortcutBar.getChildAt(i) as Button).apply {
+                    setCompoundDrawables(null, null, null, null)
+                    setPadding(dp(3), 0, dp(3), 0)
+                }
+            }
+        }
+        if (shortcutBar.childCount == 1) {
+            add(R.string.platform_apps_short, R.drawable.ic_apps) { showSettingsCenter(openMappings = true) }
+        }
+    }
+
+    private fun showSettingsCenter(openMappings: Boolean = false, general: Boolean = false) {
         val panel = SettingsCenter(this, accent)
         val dialog = createLauncherDialog(R.string.center_title, R.string.center_hint,
             R.drawable.ic_settings, panel, 1f, 1f)
@@ -844,6 +1069,11 @@ class MainActivity : Activity() {
         fun labels(array: Int) = resources.getStringArray(array).toList()
         panel.tab(R.id.desktop_settings, R.string.center_desktop, R.drawable.ic_home) {
             page {
+                if (CarPlatform.universal && !platformPrefs().getBoolean("guided", false)) {
+                    entry(R.string.platform_guide, getString(R.string.platform_setup), R.id.platform_guide) {
+                        platformGuide(panel)
+                    }
+                }
                 layouts(profile.order) { saveProfile(profile.copy(order = it)) }
                 entry(R.string.wallpaper_and_audio, viewId = R.id.personalization_appearance) {
                     panel.detail(R.string.wallpaper_and_audio, wallpaperSettings())
@@ -852,6 +1082,16 @@ class MainActivity : Activity() {
                     showAppDrawer(manage = true)
                 }
                 entry(R.string.garage_title, vehicleTitle.text.toString()) { showOptions(true) }
+                if (CarPlatform.universal) {
+                    entry(R.string.platform_photo, viewId = R.id.platform_photo) { openWallpaperPicker(VEHICLE_PHOTO) }
+                    if (platformPrefs().contains("photo")) {
+                        entry(R.string.platform_remove) {
+                            removeVehiclePhoto()
+                            vehicle.show(profile, accent)
+                            panel.select()
+                        }
+                    }
+                }
                 entry(R.string.center_more, viewId = R.id.center_more) {
                     panel.detail(R.string.center_more, page {
                         toggle(R.string.desktop_tint, profile.adaptiveColor) {
@@ -926,6 +1166,19 @@ class MainActivity : Activity() {
         }
         panel.tab(R.id.center_general, R.string.center_general, R.drawable.ic_settings) {
             page {
+                if (CarPlatform.universal) {
+                    entry(R.string.platform_apps, viewId = R.id.platform_apps) { platformSettings(panel) }
+                    entry(R.string.platform_guide, viewId = R.id.platform_guide) { platformGuide(panel) }
+                    choose(R.string.platform_layout, ScreenLayout.entries.map { getString(it.label) },
+                        requestedLayout().ordinal) { choice ->
+                        if (choice != requestedLayout().ordinal) {
+                            reopenGeneral = true
+                            platformPrefs().edit().putString("layout", ScreenLayout.entries[choice].name).apply()
+                            recreate()
+                        }
+                    }
+                    note(R.string.platform_layout_hint)
+                }
                 owner(profile) { name, signature -> saveProfile(profile.copy(owner = name, greeting = signature)) }
                 choose(R.string.desktop_light, listOf(R.string.center_auto, R.string.light_day, R.string.light_night)
                     .map { getString(it) }, profile.lighting.ordinal) {
@@ -964,7 +1217,7 @@ class MainActivity : Activity() {
                     getString(R.string.app_name), info.versionName, info.longVersionCode)) {
                     panel.detail(R.string.center_help, page { note(R.string.center_help_text) })
                 }
-                entry(R.string.center_releases, getString(R.string.center_browser)) {
+                if (!CarPlatform.universal) entry(R.string.center_releases, getString(R.string.center_browser)) {
                     external(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/yohuadan-git/android-car-BJ40/releases")))
                 }
                 val metrics = resources.displayMetrics
@@ -974,7 +1227,8 @@ class MainActivity : Activity() {
                 entry(R.string.meter_title) { showMeterDiagnostics() }
             }
         }
-        panel.select()
+        panel.select(if (openMappings || general) 3 else 0)
+        if (openMappings) platformSettings(panel)
         dialog.show()
     }
 
@@ -1360,7 +1614,7 @@ class MainActivity : Activity() {
             setPadding(dp(36), dp(20), dp(36), dp(24))
         }
         homeHeader = createHeader()
-        foreground.addView(homeHeader, linearParams(MATCH_PARENT, dp(88)))
+        foreground.addView(homeHeader, linearParams(MATCH_PARENT, dp(if (compact) 68 else 88)))
 
         val contentContainer: FrameLayout = if (ENABLE_MUSIC) {
             SwipePageContainer(this).apply {
@@ -1432,12 +1686,37 @@ class MainActivity : Activity() {
     private fun createClassicContent(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        panels = listOf(createHeroPanel(), createClassicCenterColumn(), createExpandedMediaPanel())
+        panels = if (stacked) listOf(createHeroPanel(), createRouteCard(), createExpandedMediaPanel(),
+            createFavoritesPanel()) else listOf(createHeroPanel(), createClassicCenterColumn(), createExpandedMediaPanel())
         arrangePanels(this)
     }
 
     private fun arrangePanels(row: LinearLayout) {
         row.removeAllViews()
+        if (stacked) {
+            // Keep real touch targets on 16:9 screens, with shortcuts in one full-width row.
+            panels.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            row.orientation = LinearLayout.VERTICAL
+            val top = LinearLayout(this)
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val navigationFirst = profile.order == PanelOrder.SHORTCUTS_LEFT
+            val hero = panels[0]
+            val route = panels[1]
+            val gap = dp(if (compact) 8 else 14)
+            val navHeight = dp(if (compact) 126 else 178)
+            if (navigationFirst) left.addView(route, MATCH_PARENT, navHeight)
+            left.addView(hero, linearParams(MATCH_PARENT, 0, 1f).apply {
+                if (navigationFirst) topMargin = gap else bottomMargin = gap
+            })
+            if (!navigationFirst) left.addView(route, MATCH_PARENT, navHeight)
+            val musicFirst = profile.order == PanelOrder.MUSIC_LEFT
+            top.addView(if (musicFirst) panels[2] else left, linearParams(0, MATCH_PARENT, 1f))
+            top.addView(space(gap), linearParams(gap, MATCH_PARENT))
+            top.addView(if (musicFirst) left else panels[2], linearParams(0, MATCH_PARENT, 1f))
+            row.addView(top, linearParams(MATCH_PARENT, 0, 1f).apply { bottomMargin = gap })
+            row.addView(panels[3], MATCH_PARENT, dp(if (compact) 80 else 92))
+            return
+        }
         val indices = profile.order.slots
         val weights = listOf(1.08f, 0.82f, 1.05f)
         indices.forEachIndexed { slot, index ->
@@ -1450,7 +1729,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
 
-        clockView = textView(52f, Color.WHITE).apply {
+        clockView = textView(if (compact) 38f else 52f, Color.WHITE).apply {
             id = R.id.status_clock
             setOnClickListener { showSystemStatus() }
             typeface = Typeface.create("sans", Typeface.BOLD)
@@ -1530,6 +1809,11 @@ class MainActivity : Activity() {
         )
         clipToOutline = true
         vehicle = VehicleHeroView(context, appLoader) { angle ->
+            if (CarPlatform.universal && platformPrefs().contains("photo")) {
+                removeVehiclePhoto()
+                vehicle.show(profile, accent)
+                return@VehicleHeroView
+            }
             profile = profile.copy(rear = angle == 1 || angle == 4,
                 options = profile.options.with(Option.ANGLE, angle))
             profile.save(this@MainActivity)
@@ -1542,7 +1826,8 @@ class MainActivity : Activity() {
         }
         val overlay = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(26), dp(28), dp(24))
+            if (stacked) setPadding(dp(16), dp(8), dp(16), dp(10))
+            else setPadding(dp(28), dp(26), dp(28), dp(24))
         }
         heroLabel = textView(16f, COLOR_ACCENT).apply { text = getString(R.string.app_name) }
         overlay.addView(LinearLayout(context).apply {
@@ -1553,7 +1838,7 @@ class MainActivity : Activity() {
                 setOnClickListener { showOptions(true) }
             }, linearParams(dp(116), dp(44)))
         })
-        vehicleTitle = textView(34f, Color.WHITE).apply {
+        vehicleTitle = textView(if (stacked) 24f else 34f, Color.WHITE).apply {
             id = R.id.vehicle_title
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1561,20 +1846,23 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, 0)
         }
         updateVehicleTitle()
-        overlay.addView(vehicleTitle, linearParams(MATCH_PARENT, WRAP_CONTENT))
+        if (stacked) {
+            heroLabel.visibility = View.GONE
+            (overlay.getChildAt(0) as LinearLayout).addView(vehicleTitle, 0, linearParams(0, WRAP_CONTENT, 1f))
+        } else overlay.addView(vehicleTitle, linearParams(MATCH_PARENT, WRAP_CONTENT))
         signature = textView(18f, COLOR_TEXT_SECONDARY).apply {
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(5), 0, 0)
         }
-        overlay.addView(signature)
+        if (!compact) overlay.addView(signature)
         overlay.addView(vehicle, linearParams(MATCH_PARENT, 0, 1f))
         appCountView = textView(15f, COLOR_TEXT_SECONDARY).apply {
             text = getString(R.string.apps_loading)
             setPadding(0, 0, 0, dp(12))
         }
-        overlay.addView(appCountView)
-        overlay.addView(createMaintenanceActions(), linearParams(MATCH_PARENT, dp(62)))
+        if (!stacked) overlay.addView(appCountView)
+        overlay.addView(createMaintenanceActions(), linearParams(MATCH_PARENT, dp(if (compact) 48 else 62)))
         addView(overlay, frameParams(MATCH_PARENT, MATCH_PARENT))
     }
 
@@ -1592,7 +1880,7 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/zip"
-            putExtra(Intent.EXTRA_TITLE, "BJ40-Diagnostic-$stamp.zip")
+            putExtra(Intent.EXTRA_TITLE, "${CarPlatform.filePrefix}-Diagnostic-$stamp.zip")
         }
         pendingReport = report
         runCatching { startActivityForResult(intent, EXPORT_DIAGNOSTICS) }.onFailure {
@@ -1638,7 +1926,10 @@ class MainActivity : Activity() {
             }
         }, linearParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(16) })
         actions.addView(dialogActionButton(R.string.amap_open_full, true).apply {
-            setOnClickListener { shortcutManager.openAmap() }
+            setOnClickListener {
+                if (useAmap()) shortcutManager.openAmap()
+                else external(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(AMAP_PACKAGE))
+            }
         }, linearParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(16) })
         panel.addView(actions, linearParams(MATCH_PARENT, dp(58)))
         val section = section(R.string.nav_diagnostics, R.string.nav_test_hint,
@@ -1660,6 +1951,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderGuide() {
+        if (!useAmap()) return
         val guide = navigation.current
         if (lastGuide === guide || (guide != null && lastGuide?.copy(receivedAt = guide.receivedAt) == guide)) return
         lastGuide = guide
@@ -1678,7 +1970,7 @@ class MainActivity : Activity() {
 
     private fun createRouteCard(): View = FrameLayout(this).apply {
         id = R.id.navigation_card
-        setOnLongClickListener { showNavigationDiagnostics(); true }
+        setOnLongClickListener { if (useAmap()) showNavigationDiagnostics() else chooseTarget(CarShortcut.NAVIGATION); true }
         background = roundedBackground(
             COLOR_GLASS_PANEL_TRANSLUCENT,
             dp(26).toFloat(),
@@ -1691,7 +1983,8 @@ class MainActivity : Activity() {
 
         val overlay = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(28), dp(24), dp(28), dp(24))
+            if (stacked) setPadding(dp(16), dp(8), dp(16), dp(8))
+            else setPadding(dp(28), dp(24), dp(28), dp(24))
         }
         navigationLabel = textView(16f, COLOR_ACCENT).apply {
             setSingleLine()
@@ -1699,7 +1992,7 @@ class MainActivity : Activity() {
             text = getString(R.string.dashboard_navigation_status)
         }
         overlay.addView(navigationLabel)
-        routeTitle = textView(32f, Color.WHITE).apply {
+        routeTitle = textView(if (stacked) 23f else 32f, Color.WHITE).apply {
             id = R.id.route_title
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1719,8 +2012,14 @@ class MainActivity : Activity() {
         navigationButton = quickActionButton(R.string.amap_open_full, R.drawable.ic_navigation, primary = true) {
             shortcutManager.openAmap()
         }
-        navigationButton.setOnLongClickListener { showNavigationDiagnostics(); true }
-        overlay.addView(navigationButton, linearParams(dp(230), dp(60)))
+        navigationButton.setOnLongClickListener { if (useAmap()) showNavigationDiagnostics() else chooseTarget(CarShortcut.NAVIGATION); true }
+        if (compact) {
+            navigationButton.setCompoundDrawables(null, null, null, null)
+            navigationButton.textSize = 15f
+            addView(navigationButton, FrameLayout.LayoutParams(dp(128), dp(52), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { marginEnd = dp(12) })
+            overlay.setPadding(dp(16), dp(10), dp(148), dp(6))
+        } else overlay.addView(navigationButton, linearParams(dp(230), dp(if (stacked) 48 else 60)))
         addView(overlay, frameParams(MATCH_PARENT, MATCH_PARENT))
     }
 
@@ -1736,6 +2035,7 @@ class MainActivity : Activity() {
         classicContent.visibility = if (onMusicPage) View.GONE else View.VISIBLE
         homeHeader.visibility = classicContent.visibility
         if (onMusicPage) foreground.setPadding(0, 0, 0, 0)
+        else if (stacked) foreground.setPadding(dp(16), dp(4), dp(16), dp(10))
         else foreground.setPadding(dp(36), dp(20), dp(36), dp(24))
         musicPage?.visibility = if (onMusicPage) View.VISIBLE else View.GONE
         musicPage?.setActive(onMusicPage && activityStarted)
@@ -1775,7 +2075,10 @@ class MainActivity : Activity() {
         setOnClickListener { action() }
     }
 
-    private fun createMaintenanceActions(): View = LinearLayout(this).apply {
+    private fun createMaintenanceActions(): View = if (CarPlatform.universal) {
+        refreshShortcuts()
+        shortcutBar
+    } else LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         addView(quickActionButton(R.string.factory_launcher, R.drawable.ic_home) {
             shortcutManager.openFactoryLauncher()
@@ -1790,7 +2093,8 @@ class MainActivity : Activity() {
 
     private fun createExpandedMediaPanel(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(28), dp(26), dp(28), dp(8))
+        if (stacked) setPadding(dp(16), dp(8), dp(16), dp(4))
+        else setPadding(dp(28), dp(26), dp(28), dp(8))
         background = roundedBackground(COLOR_PANEL_TRANSLUCENT, dp(28).toFloat(), COLOR_CARD_STROKE, dp(1))
         elevation = dp(2).toFloat()
         configureMediaPanelActions()
@@ -1836,10 +2140,15 @@ class MainActivity : Activity() {
             visibility = View.GONE
             addView(lyricsView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+        val coverSize = when (screen) {
+            ScreenLayout.COMPACT -> 128
+            ScreenLayout.STANDARD -> 192
+            else -> 270
+        }
         val artworkView = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(tintedIcon(R.drawable.ic_music, Color.WHITE, 64))
-            setPadding(dp(82), dp(82), dp(82), dp(82))
+            if (!stacked) setPadding(dp(82), dp(82), dp(82), dp(82))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(COLOR_ACCENT_DARK, COLOR_GLASS_PANEL)
@@ -1852,7 +2161,7 @@ class MainActivity : Activity() {
         val mediaContent = FrameLayout(context).apply {
             isClickable = true
             isFocusable = true
-            addView(artworkView, FrameLayout.LayoutParams(dp(270), dp(270), Gravity.CENTER))
+            addView(artworkView, FrameLayout.LayoutParams(dp(coverSize), dp(coverSize), Gravity.CENTER))
             addView(lyricsScroller, frameParams(MATCH_PARENT, MATCH_PARENT))
         }
         addView(mediaContent, linearParams(MATCH_PARENT, 0, 1f).apply {
@@ -1958,7 +2267,7 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams(MATCH_PARENT, dp(82), Gravity.TOP)
             )
         }
-        addView(controlsAndTrack, linearParams(MATCH_PARENT, dp(104)).apply {
+        addView(controlsAndTrack, linearParams(MATCH_PARENT, dp(if (compact) 82 else 104)).apply {
             topMargin = dp(4)
         })
 
@@ -2008,7 +2317,8 @@ class MainActivity : Activity() {
         val artwork = panel.artwork ?: return
         if (bitmap == null) {
             artwork.scaleType = ImageView.ScaleType.CENTER
-            artwork.setPadding(dp(82), dp(82), dp(82), dp(82))
+            val padding = if (stacked) 0 else dp(82)
+            artwork.setPadding(padding, padding, padding, padding)
             artwork.setImageDrawable(tintedIcon(R.drawable.ic_music, Color.WHITE, 64))
         } else {
             artwork.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2184,14 +2494,20 @@ class MainActivity : Activity() {
                 setOnClickListener { showAppDrawer() }
             }, linearParams(dp(40), dp(40)))
         }
-        addView(header)
+        if (stacked) {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            addView(header, dp(152), WRAP_CONTENT)
+        } else addView(header)
         favoritesGrid = GridLayout(context).apply {
-            columnCount = FAVORITES_COLUMNS
-            rowCount = FAVORITES_ROWS
+            columnCount = favoriteColumns
+            rowCount = FAVORITES_LIMIT / favoriteColumns
             alignmentMode = GridLayout.ALIGN_BOUNDS
             useDefaultMargins = false
         }
-        addView(favoritesGrid, linearParams(MATCH_PARENT, 0, 1f))
+        addView(favoritesGrid, if (stacked) linearParams(0, MATCH_PARENT, 1f)
+            else linearParams(MATCH_PARENT, 0, 1f))
     }
 
     private fun loadInstalledApps() {
@@ -2226,6 +2542,7 @@ class MainActivity : Activity() {
                     appsDirty = false
                 }
                 installedApps = snapshot
+                refreshNavigationTarget()
                 favoritesStore.loadAndReconcile(
                     snapshot.mapTo(mutableSetOf()) { it.component.flattenToString() }, FAVORITES_LIMIT
                 )
@@ -2266,7 +2583,12 @@ class MainActivity : Activity() {
             background = roundedBackground(COLOR_CARD, dp(18).toFloat())
         }
         val grid = GridView(this).apply {
-            numColumns = if (manage) MUSIC_SELECTOR_COLUMNS else APP_DRAWER_COLUMNS
+            numColumns = when {
+                compact -> if (manage) 3 else 4
+                manage -> MUSIC_SELECTOR_COLUMNS
+                stacked -> 5
+                else -> APP_DRAWER_COLUMNS
+            }
             horizontalSpacing = dp(10)
             verticalSpacing = dp(12)
             setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -2418,7 +2740,7 @@ class MainActivity : Activity() {
         body.addView(follow, linearParams(MATCH_PARENT, dp(62)))
         body.addView(textView(17f, accent).apply { setText(R.string.music_all) })
         val grid = GridView(this).apply {
-            numColumns = MUSIC_SELECTOR_COLUMNS
+            numColumns = if (compact) 3 else MUSIC_SELECTOR_COLUMNS
             horizontalSpacing = dp(12)
             verticalSpacing = dp(12)
             setPadding(0, dp(16), 0, dp(8))
@@ -2575,8 +2897,8 @@ class MainActivity : Activity() {
             val app = pinned.getOrNull(index)
             val tile = if (app == null) View(this) else createFavoriteTile(app)
             val params = GridLayout.LayoutParams(
-                GridLayout.spec(index / FAVORITES_COLUMNS, 1f),
-                GridLayout.spec(index % FAVORITES_COLUMNS, 1f)
+                GridLayout.spec(index / favoriteColumns, 1f),
+                GridLayout.spec(index % favoriteColumns, 1f)
             ).apply {
                 width = 0
                 height = 0
@@ -2637,7 +2959,7 @@ class MainActivity : Activity() {
         LauncherToast.show(this, R.string.cleaning_background)
         appLoader.execute {
             val activityManager = getSystemService(ActivityManager::class.java)
-            val protectedPackages = PROTECTED_PACKAGES + listOfNotNull(
+            val protectedPackages = CarPlatform.protectedPackages + listOfNotNull(
                 packageName,
                 musicAppStore.selectedPackage(),
                 activeMediaController?.packageName
@@ -3218,6 +3540,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ENABLE_MUSIC = true
+        const val VEHICLE_PHOTO = 1111
         const val MUSIC_PHOTO = 1110
         const val EXPORT_DIAGNOSTICS = 1103
         const val EXPORT_CONFIG = 1101
@@ -3253,17 +3576,6 @@ class MainActivity : Activity() {
         val COLOR_TEXT_MUTED = Color.rgb(135, 151, 166)
         val COLOR_NAVIGATION_STROKE = Color.rgb(37, 103, 124)
 
-        val PROTECTED_PACKAGES = setOf(
-            "android",
-            "com.android",
-            "com.adayo",
-            "com.nforetek",
-            "com.autonavi.amapauto",
-            "com.tencent.qqmusiccar",
-            "com.netease.cloudmusic.iot",
-            "com.tencent.wecarspeech",
-            "com.tencent.wecar.tts"
-        )
         val MUSIC_APP_KEYWORDS = listOf(
             "音乐",
             "music",

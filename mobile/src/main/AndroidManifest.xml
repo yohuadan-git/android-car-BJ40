@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -13,12 +12,7 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
     <queries>
-        <package android:name="com.adayo.service.navi" />
-        <package android:name="com.adayo.service.meterservice" />
         <package android:name="com.autonavi.amapauto" />
-        <package android:name="com.adayo.app.radio" />
-        <package android:name="com.adayo.app.carsetting" />
-        <package android:name="com.adayo.app.launcher" />
         <package android:name="com.android.settings" />
     </queries>
 

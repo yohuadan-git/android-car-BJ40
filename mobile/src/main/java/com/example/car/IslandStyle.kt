@@ -62,7 +62,7 @@ internal data class IslandStyle(
 internal data class IslandBounds(val left: Int, val top: Int, val width: Int, val height: Int)
 
 internal fun IslandStyle.bounds(screenWidth: Int, screenHeight: Int, open: Boolean): IslandBounds {
-    val dock = if (screenWidth == 1920) 180 else 0
+    val dock = CarPlatform.dockWidth(screenWidth)
     val available = (screenWidth - dock).coerceAtLeast(1)
     val w = min(width, available)
     val h = min(height, screenHeight)
@@ -77,7 +77,7 @@ internal fun IslandStyle.bounds(screenWidth: Int, screenHeight: Int, open: Boole
 
 internal fun IslandStyle.snapped(screenWidth: Int, screenHeight: Int): IslandStyle {
     val b = bounds(screenWidth, screenHeight, false)
-    val left = if (screenWidth == 1920) 180 else 0
+    val left = CarPlatform.dockWidth(screenWidth)
     val center = (screenWidth + left - b.width) / 2
     val right = screenWidth - b.width
     val bottom = screenHeight - b.height

@@ -19,6 +19,8 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
 
 class DiagnosticUiTest {
+    private val bluetoothPackage = "com.nforetek.bt.customer.service"
+    private val radioPackage = "com.adayo.app.radio"
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun classic(test: (ActivityScenario<MainActivity>) -> Unit) {
@@ -117,7 +119,7 @@ class DiagnosticUiTest {
         val item = AmapGuide(0, 3, "300", privateText, privateText, "", "", privateText, 222)
         sample.navigation(300, NavReading(10001, 0, 3, null, item, mapOf("ICON" to "number")))
         sample.mark("cluster", "normal")
-        val reading = MediaReading(listOf(BT_PACKAGE, RADIO_PACKAGE, NETEASE_PACKAGE).map {
+        val reading = MediaReading(listOf(bluetoothPackage, radioPackage, NETEASE_PACKAGE).map {
             SessionReading(it, 3, 0, 345, 500, 25, 1, 2, privateText, privateText, true,
                 mapOf("title" to "text"), mapOf("radio" to "number"))
         }, "ok")
@@ -142,7 +144,7 @@ class DiagnosticUiTest {
         assertEquals(1, JSONObject(files.getValue("navigation.json")).getJSONObject("amap").getInt("valid"))
         assertTrue("example.transient" in files.getValue("media_sessions.json"))
         assertTrue("normal" in files.getValue("observations.json"))
-        assertTrue(BT_PACKAGE in files.getValue("bluetooth.json"))
-        assertFalse(RADIO_PACKAGE in files.getValue("bluetooth.json"))
+        assertTrue(bluetoothPackage in files.getValue("bluetooth.json"))
+        assertFalse(radioPackage in files.getValue("bluetooth.json"))
     }
 }

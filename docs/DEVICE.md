@@ -10,7 +10,7 @@
 
 ## 已确认组件与启动策略
 
-下表前三项在历史包清单中查到对应 Activity，版本名均为 1.0。调用和回退取自 [SystemShortcutManager.kt](../mobile/src/main/java/com/example/car/SystemShortcutManager.kt)。是否能在当前固件启动，仍需以实际前台组件为准。
+下表前三项在历史包清单中查到对应 Activity，版本名均为 1.0。调用和回退取自 [SystemShortcutManager.kt](../mobile/src/bj40/java/com/example/car/SystemShortcutManager.kt)。是否能在当前固件启动，仍需以实际前台组件为准。
 
 | 操作 | 目标或动作 | 证据与失败处理 |
 | --- | --- | --- |

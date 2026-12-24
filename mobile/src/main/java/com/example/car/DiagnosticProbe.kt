@@ -14,14 +14,12 @@ import android.os.Bundle
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal const val RADIO_PACKAGE = "com.adayo.app.radio"
-internal const val BT_PACKAGE = "com.nforetek.bt.customer.service"
 internal const val NETEASE_PACKAGE = "com.netease.cloudmusic.iot"
 internal const val AMAP_PACKAGE = "com.autonavi.amapauto"
 
 internal fun diagnosticSource(pkg: String) = when {
-    pkg == BT_PACKAGE || pkg.contains("bluetooth") || pkg.contains(".bt.") -> "bluetooth"
-    pkg == RADIO_PACKAGE || pkg.contains("radio") -> "radio"
+    pkg.contains("bluetooth") || pkg.contains(".bt.") -> "bluetooth"
+    pkg.contains("radio") -> "radio"
     pkg == NETEASE_PACKAGE || pkg.contains("netease") -> "netease"
     else -> "other"
 }
@@ -193,15 +191,16 @@ internal class DiagnosticProbe(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun inventory(): Inventory {
-        val known = linkedSetOf(AMAP_PACKAGE, RADIO_PACKAGE, BT_PACKAGE, "com.android.bluetooth",
-            NETEASE_PACKAGE, "com.adayo.service.navi", "com.adayo.service.meterservice",
-            "com.tencent.wecarspeech", "com.tencent.wecar.tts.app", "com.adayo.tai.speechadapter")
+        val known = linkedSetOf(AMAP_PACKAGE, "com.android.bluetooth", NETEASE_PACKAGE)
+        known.addAll(CarPlatform.diagnosticPackages)
         val flags = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS
         val scan = runCatching {
-            val hints = listOf("map", "navi", "wecar", "suixing", "tai.", "tmap")
-            pm.getInstalledApplications(flags).asSequence().map { it.packageName }.filter {
-                (it.startsWith("com.tencent.") || it.startsWith("com.adayo.")) && hints.any(it::contains)
-            }.sorted().take(48).toList()
+            if (CarPlatform.universal) {
+                CarShortcut.entries.mapNotNull { context.mappedApp(it)?.packageName }.distinct()
+            } else {
+                pm.getInstalledApplications(flags).asSequence().map { it.packageName }
+                    .filter(CarPlatform::includePackage).sorted().take(48).toList()
+            }
         }
         known.addAll(scan.getOrDefault(emptyList()))
         val packages = known.map { pkg ->
@@ -216,8 +215,7 @@ internal class DiagnosticProbe(private val context: Context) {
                 ComponentReading(pkg, state, version)
             }
         }
-        val services = listOf("com.adayo.service.meterservice" to "MeterService",
-            "com.adayo.service.navi" to "NaviMidwareService").map { (pkg, cls) ->
+        val services = CarPlatform.services.map { (pkg, cls) ->
             val name = "$pkg.$cls"
             lookup(name) {
                 val info = pm.getServiceInfo(ComponentName(pkg, name), PackageManager.MATCH_DISABLED_COMPONENTS)

@@ -2,7 +2,7 @@
 
 为 **BJ40 华阳 Android 车机**开发的轻量桌面。经典页集中放置导航、常用应用和音乐控制，左滑进入全屏音乐页，右滑回到经典页。离开桌面后，还可以用「音乐岛」查看歌词和切歌。
 
-**当前版本 1.9.1** · Android 9（API 28）起 · Kotlin + Android 原生 View
+**BJ40 1.9.1 · 公版 1.0.0 预览** · Android 9（API 28）起 · Kotlin + Android 原生 View
 
 [界面预览](#界面预览) · [安装](#安装) · [上手指南](#上手指南) · [权限与排查](#权限与排查) · [开发与验证](#开发与验证)
 
@@ -25,7 +25,9 @@
 
 ## 安装
 
-BJ40 华阳车机请构建 **`mobile`** 模块。仓库目前未发布预编译 APK。其他 Android 设备也可以试装，但原厂桌面、车机设置和收音机入口依赖华阳固件。
+本开发分支提供两个可共存的安装包。BJ40 车主继续使用专版。其他允许安装第三方 APK 的 Android 横屏车机可试用[公版与适配说明](docs/UNIVERSAL.md)。两版分别保存设置，公版默认不主动在开机时拉起。
+
+两个版本都由 **`mobile`** 模块构建。以下命令以 BJ40 专版为例。
 
 > [!IMPORTANT]
 > 请在安全驻车时安装和设置。首次试用保留原厂桌面和默认 Home，先从应用列表打开「轻行桌面」。确认系统 Home、倒车影像、空调弹窗、方向盘按键和休眠唤醒正常后，再决定是否设为默认桌面。
@@ -37,10 +39,10 @@ BJ40 华阳车机请构建 **`mobile`** 模块。仓库目前未发布预编译 
 ```sh
 git clone https://github.com/yohuadan-git/android-car-BJ40.git
 cd android-car-BJ40
-./gradlew :mobile:assembleDebug
+./gradlew :mobile:assembleBj40Debug
 ```
 
-Windows 下使用 `gradlew.bat :mobile:assembleDebug`。构建产物位于 `mobile/build/outputs/apk/debug/mobile-debug.apk`，这是供本地试用的调试包。
+Windows 下使用 `gradlew.bat :mobile:assembleBj40Debug`。构建产物位于 `mobile/build/outputs/apk/bj40/debug/mobile-bj40-debug.apk`，这是供本地试用的调试包。
 
 ### 2. 安装并启动
 
@@ -50,7 +52,7 @@ Windows 下使用 `gradlew.bat :mobile:assembleDebug`。构建产物位于 `mobi
 
 ```sh
 adb devices -l
-adb install -r mobile/build/outputs/apk/debug/mobile-debug.apk
+adb install -r mobile/build/outputs/apk/bj40/debug/mobile-bj40-debug.apk
 adb shell am start -n com.yohuadan.bj40launcher/.MainActivity
 ```
 
@@ -116,7 +118,7 @@ adb shell am start -n com.yohuadan.bj40launcher/.MainActivity
 
 | 模块 | 用途 |
 | --- | --- |
-| [mobile](mobile/) | 独立 Android Launcher，包名 `com.yohuadan.bj40launcher`，包含经典页、音乐页与音乐岛。 |
+| [mobile](mobile/) | 独立 Android Launcher，提供 bj40 和 universal 两个版本，包含经典页、音乐页与音乐岛。 |
 | [automotive](automotive/) | Android Automotive OS 模板应用入口，通过 `CarAppActivity` 启动。 |
 | [shared](shared/) | 供 `automotive` 使用的 Car App Library 服务、会话与页面。 |
 
@@ -125,6 +127,6 @@ adb shell am start -n com.yohuadan.bj40launcher/.MainActivity
 ./gradlew assembleDebug testDebugUnitTest lintDebug
 ```
 
-在专用模拟器或测试设备上运行交互测试可使用 `./gradlew :mobile:connectedDebugAndroidTest`。模拟器可验证布局和操作流程，原厂弹窗、实体按键与唤醒行为仍需实车验证。
+在专用模拟器或测试设备上运行交互测试可按版本使用 `./gradlew :mobile:connectedBj40DebugAndroidTest` 或 `./gradlew :mobile:connectedUniversalDebugAndroidTest`。模拟器可验证布局和操作流程，原厂弹窗、实体按键与唤醒行为仍需实车验证。
 
 更多信息见[开发规范](AGENTS.md)和[项目进度与待办](docs/HANDOFF.md)。

@@ -193,8 +193,9 @@ internal class SettingsList @JvmOverloads constructor(
         return summary
     }
 
-    fun toggle(title: Int, checked: Boolean, change: (Boolean) -> Unit) {
+    fun toggle(title: Int, checked: Boolean, viewId: Int = View.NO_ID, change: (Boolean) -> Unit) {
         row(Switch(context).apply {
+            id = viewId
             setText(title)
             textSize = 20f
             setTextColor(Color.WHITE)

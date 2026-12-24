@@ -9,6 +9,7 @@ import android.util.Log
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (!CarPlatform.bootEnabled(context)) return
         val launcherIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_HOME)
@@ -20,6 +21,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
     }
 
     private companion object {
-        const val TAG = "BJ40BootLauncher"
+        const val TAG = "BootLauncher"
     }
 }

@@ -17,6 +17,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("bj40") {
+            dimension = "edition"
+        }
+        create("universal") {
+            dimension = "edition"
+            applicationId = "com.yohuadan.carlauncher"
+            versionName = "1.0.0"
+            versionCode = 1
+        }
+    }
+
     buildTypes {
         release {
             optimization {
@@ -34,4 +47,12 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+}
+
+// Preserve the existing project-wide verification commands across both editions.
+listOf("testDebugUnitTest", "lintDebug", "connectedDebugAndroidTest").forEach { aggregate ->
+    tasks.register(aggregate) {
+        group = "verification"
+        dependsOn(listOf("Bj40", "Universal").map { aggregate.replace("Debug", it + "Debug") })
+    }
 }

@@ -6,24 +6,6 @@ import android.content.Intent
 import android.os.storage.StorageManager
 import android.provider.Settings
 
-internal interface SystemShortcutActions {
-    fun openAmap()
-    fun openRadio()
-    fun openFactoryLauncher()
-    fun openCarSettings()
-    fun openStorageCleanup()
-}
-
-internal object SystemShortcutProvider {
-    var factory: (Activity) -> SystemShortcutActions = ::SystemShortcutManager
-
-    fun create(activity: Activity): SystemShortcutActions = factory(activity)
-
-    fun reset() {
-        factory = ::SystemShortcutManager
-    }
-}
-
 /** 仅包含这台华阳车机上已经确认或可安全回退的入口。 */
 internal class SystemShortcutManager(
     private val activity: Activity,

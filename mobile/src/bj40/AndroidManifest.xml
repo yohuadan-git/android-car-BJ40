@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <queries>
+        <package android:name="com.adayo.service.navi" />
+        <package android:name="com.adayo.service.meterservice" />
+        <package android:name="com.adayo.app.radio" />
+        <package android:name="com.adayo.app.carsetting" />
+        <package android:name="com.adayo.app.launcher" />
+    </queries>
+</manifest>

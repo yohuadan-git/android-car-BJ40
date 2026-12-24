@@ -54,7 +54,7 @@ internal class IslandWindow(
     ).apply {
         gravity = Gravity.TOP or Gravity.START
         if (style.passthrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        title = "BJ40 Music Island"
+        title = context.getString(R.string.island_title)
     }
     var visible = false
         private set
@@ -238,7 +238,7 @@ internal class IslandWindow(
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     val metrics = context.resources.displayMetrics
-                    val dock = if (metrics.widthPixels == 1920) 180 else 0
+                    val dock = CarPlatform.dockWidth(metrics.widthPixels)
                     style = if (edge == 0) initial.copy(x = maxOf(dock, initial.x + dx), y = initial.y + dy)
                     else {
                         val limit = if (edge < 0) initial.x + initial.width - dock else metrics.widthPixels - initial.x

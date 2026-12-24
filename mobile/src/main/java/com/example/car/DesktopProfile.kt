@@ -91,7 +91,7 @@ internal data class DesktopBackup(
     val navigation: Boolean? = null
 ) {
     fun encode(): String = JSONObject().apply {
-        put("format", "bj40.launcher")
+        put("format", CarPlatform.backupFormat)
         put("version", 2)
         put("profile", profile.json())
         put("favorites", JSONArray(favorites))
@@ -148,7 +148,7 @@ internal data class DesktopBackup(
         fun decode(raw: String): DesktopBackup {
             require(raw.length <= MAX_BACKUP_CHARS)
             val o = JSONObject(raw)
-            require(o.field("format") == "bj40.launcher" && o.get("version") in listOf(1, 2))
+            require(o.field("format") == CarPlatform.backupFormat && o.get("version") in listOf(1, 2))
             val items = o.getJSONArray("favorites")
             require(items.length() <= 6)
             val pins = List(items.length()) {

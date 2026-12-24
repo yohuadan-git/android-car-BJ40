@@ -16,8 +16,8 @@ internal class VehicleHeroView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val target = RectF()
     private val layers = Path()
-    private val images = intArrayOf(R.drawable.bj_front, R.drawable.bj_rear, R.drawable.bj_nose,
-        R.drawable.bj_side, R.drawable.bj_tail)
+    private var photo = false
+    private var photoVersion = -1L
     private val lightX = floatArrayOf(0.71f, 0.72f, 0.18f, 0.96f, 0.12f)
     private var image: Bitmap? = null
     private var desert: Bitmap? = null
@@ -34,14 +34,15 @@ internal class VehicleHeroView(
     init {
         id = R.id.desktop_car
         contentDescription = context.getString(R.string.desktop_car)
-        setOnClickListener { onAngle((requested + 1) % images.size) }
+        setOnClickListener { onAngle((requested + 1) % Option.ANGLE.count) }
     }
 
     fun show(profile: DesktopProfile, color: Int) {
         val next = profile.effectiveOptions
         val view = next.values[Option.ANGLE] ?: if (profile.rear) 1 else 0
         val mode = if (profile.carMotion && next.motion) next[Option.LIGHT] else 0
-        val reload = view != requested || next[Option.COLOR] != options[Option.COLOR] ||
+        val version = if (CarPlatform.universal) context.platformPrefs().getLong("photo", 0) else 0L
+        val reload = version != photoVersion || view != requested || next[Option.COLOR] != options[Option.COLOR] ||
             next[Option.ENV] != options[Option.ENV]
         if (!reload && next == options && color == accent && mode == lamp) return
         lamp = mode
@@ -53,18 +54,22 @@ internal class VehicleHeroView(
         invalidate()
         if (!reload) return
         requested = view
+        photoVersion = version
         val ticket = ++generation
         loader.execute {
             if (ticket != generation) return@execute
-            val bitmap = BitmapFactory.decodeResource(resources, images[view],
-                BitmapFactory.Options().apply { inMutable = true })
+            val custom = if (version > 0) runCatching {
+                BitmapFactory.decodeFile(context.vehicleFile().path)
+            }.getOrNull() else null
+            val bitmap = custom ?: vehicleArtwork(context, view)
             if (ticket != generation) return@execute
-            tintBody(bitmap, next[Option.COLOR])
+            if (custom == null) tintBody(bitmap, next[Option.COLOR])
             val backdrop = if (next[Option.ENV] == 1) BitmapFactory.decodeResource(
                 resources, R.drawable.music_wilderness, BitmapFactory.Options().apply { inSampleSize = 4 }
             ) else null
             post {
                 if (ticket != generation) return@post
+                photo = custom != null
                 image = bitmap
                 desert = backdrop
                 angle = view
@@ -182,9 +187,9 @@ internal class VehicleHeroView(
             canvas.drawText(options.plate, cx, cy + paint.textSize * 0.35f, paint)
         }
         val elapsed = SystemClock.uptimeMillis() - started
-        if (lamp == 0 || lamp == 1 && elapsed >= 1500 || target.width() <= 0) return
-        val x = dx + target.width() * lightX[angle]
-        val y = dy + target.height() * 0.45f
+        if (photo || lamp == 0 || lamp == 1 && elapsed >= 1500 || target.width() <= 0) return
+        val x = dx + target.width() * if (CarPlatform.universal) 0.89f else lightX[angle]
+        val y = dy + target.height() * if (CarPlatform.universal) 0.51f else 0.45f
         val radius = target.width() * 0.13f
         if (glow == null) {
             glow = RadialGradient(x, y, radius, if (angle == 1 || angle == 4) 0xffff4826.toInt() else accent,

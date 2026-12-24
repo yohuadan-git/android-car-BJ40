@@ -20,14 +20,16 @@ internal data class LaunchableApp(
     val hasAppIcon: Boolean = true
 )
 
+private const val SYSTEM_FLAGS = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
 internal const val ANDROID_SETTINGS_PACKAGE = "com.android.settings"
 
 internal fun shouldShowLaunchableApp(
     packageName: String,
     ownPackageName: String,
-    isSystemApplication: Boolean
+    isSystemApplication: Boolean,
+    includeSystem: Boolean = false
 ): Boolean = packageName != ownPackageName &&
-    (!isSystemApplication || packageName == ANDROID_SETTINGS_PACKAGE)
+    (!isSystemApplication || packageName == ANDROID_SETTINGS_PACKAGE || includeSystem)
 
 /** 查询和启动桌面应用；调用方负责在后台线程执行 [load]. */
 internal class LauncherAppRepository(context: Context) {
@@ -44,13 +46,16 @@ internal class LauncherAppRepository(context: Context) {
         val collator = Collator.getInstance(Locale.CHINA)
         val activityList = launcherApps.getActivityList(null, Process.myUserHandle())
         installedLaunchablePackages = activityList.mapTo(mutableSetOf()) { it.componentName.packageName }
+        val hidden = if (CarPlatform.universal) appContext.platformPrefs()
+            .getStringSet("hidden", emptySet()).orEmpty() else emptySet()
         val apps = activityList
             .asSequence()
             .filter {
-                shouldShowLaunchableApp(
+                it.componentName.packageName !in hidden && shouldShowLaunchableApp(
                     packageName = it.componentName.packageName,
                     ownPackageName = ownPackageName,
-                    isSystemApplication = isSystemApplication(it.componentName.packageName)
+                    isSystemApplication = it.applicationInfo.flags and SYSTEM_FLAGS != 0,
+                    includeSystem = CarPlatform.universal
                 )
             }
             .map {
@@ -91,11 +96,6 @@ internal class LauncherAppRepository(context: Context) {
             ?: error("No launchable activity for $packageName")
         launcherApps.startMainActivity(activity.componentName, Process.myUserHandle(), null, null)
     }
-
-    private fun isSystemApplication(packageName: String): Boolean = runCatching {
-        val flags = packageManager.getApplicationInfo(packageName, 0).flags
-        flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-    }.getOrDefault(false)
 
     private fun loadAndroidSettingsFallback(): LaunchableApp? {
         val intent = Intent(Settings.ACTION_SETTINGS).setPackage(ANDROID_SETTINGS_PACKAGE)

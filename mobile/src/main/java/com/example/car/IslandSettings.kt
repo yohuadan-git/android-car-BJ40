@@ -222,7 +222,7 @@ internal class IslandSettingsView(
         return sample
     }
 
-    private fun slider(body: LinearLayout, res: Int, range: IntRange, initial: Int, update: (Int) -> Unit) {
+    private fun slider(body: LinearLayout, res: Int, range: IntRange, initial: Int, update: (Int) -> Unit): SeekBar {
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         body.addView(row, -1, dp(54))
         val value = TextView(context).apply {
@@ -239,7 +239,7 @@ internal class IslandSettingsView(
             }
             value.text = context.getString(R.string.island_level, label, suffix)
         }
-        row.addView(SeekBar(context).apply {
+        val slider = SeekBar(context).apply {
             if (res == R.string.island_width) id = R.id.island_width
             contentDescription = label
             max = range.last - range.first
@@ -253,7 +253,9 @@ internal class IslandSettingsView(
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar) = Unit
             })
-        }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        row.addView(slider, LinearLayout.LayoutParams(0, -1, 1f))
+        return slider
     }
 
     private fun advanced(body: LinearLayout) {
@@ -281,7 +283,17 @@ internal class IslandSettingsView(
     private fun appearance(body: LinearLayout) {
         var style = settings.read()
         val card = preview(body, style)
+        val area = context.islandArea()
+        lateinit var left: SeekBar
+        lateinit var top: SeekBar
         fun change(new: IslandStyle) {
+            if (CarPlatform.universal && (style.width != new.width || style.height != new.height)) {
+                val bounds = new.bounds(area.width, area.height, false)
+                left.max = area.width - bounds.width
+                top.max = area.height - bounds.height
+                left.progress = bounds.left
+                top.progress = bounds.top
+            }
             style = new
             settings.save(style)
             val size = card.layoutParams
@@ -297,10 +309,11 @@ internal class IslandSettingsView(
         slider(body, R.string.island_font, 18..38, style.font) { change(style.copy(font = it)) }
         slider(body, R.string.island_alpha, 0..100, style.opacity) { change(style.copy(opacity = it)) }
         slider(body, R.string.island_radius, 0..50, style.radius) { change(style.copy(radius = it)) }
-        val metrics = resources.displayMetrics
-        val pos = style.bounds(metrics.widthPixels, metrics.heightPixels, false)
-        slider(body, R.string.island_left, 0..metrics.widthPixels, pos.left) { change(style.copy(x = it)) }
-        slider(body, R.string.island_offset, 0..metrics.heightPixels, pos.top) { change(style.copy(y = it)) }
+        val pos = style.bounds(area.width, area.height, false)
+        val right = if (CarPlatform.universal) area.width - pos.width else area.width
+        val bottom = if (CarPlatform.universal) area.height - pos.height else area.height
+        left = slider(body, R.string.island_left, 0..right, pos.left) { change(style.copy(x = it)) }
+        top = slider(body, R.string.island_offset, 0..bottom, pos.top) { change(style.copy(y = it)) }
         body.addView(action {
             settings.save(style.copy(width = 520, height = 64, x = -1, y = 48))
             body.removeAllViews()

@@ -1076,8 +1076,12 @@ class MainActivity : Activity() {
             if (center === panel) center = null
             if (activeDialog === dialog) activeDialog = null
         }
-        dialog.setOnKeyListener { _, key, event ->
-            key == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && panel.back()
+        // On Android 16 the same Back action can reach both the key listener and dispatcher.
+        if (!CarPlatform.universal || Build.VERSION.SDK_INT < 36) {
+            dialog.setOnKeyListener { _, key, event ->
+                key == android.view.KeyEvent.KEYCODE_BACK &&
+                    event.action == android.view.KeyEvent.ACTION_UP && panel.back()
+            }
         }
         fun page(build: SettingsList.() -> Unit) = SettingsList(this, accent).apply(build)
         fun labels(array: Int) = resources.getStringArray(array).toList()
@@ -2890,8 +2894,13 @@ class MainActivity : Activity() {
             }
             dialog.window?.apply {
                 val metrics = resources.displayMetrics
-                val area = if (CarPlatform.universal) launcherArea()
-                    else LauncherArea(metrics.widthPixels, metrics.heightPixels)
+                // Some taskbar implementations report a taller Configuration than the laid-out content.
+                val area = when {
+                    !CarPlatform.universal -> LauncherArea(metrics.widthPixels, metrics.heightPixels)
+                    foreground.width > 0 && foreground.height > 0 ->
+                        LauncherArea(foreground.width, foreground.height)
+                    else -> launcherArea()
+                }
                 setLayout(
                     (area.width * widthFraction).toInt(),
                     (area.height * heightFraction).toInt()

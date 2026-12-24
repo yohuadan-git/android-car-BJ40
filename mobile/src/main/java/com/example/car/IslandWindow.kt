@@ -22,12 +22,13 @@ import android.widget.TextView
 
 /** Pixel dimensions match the BJ40 display. Only the visible capsule owns a touch region. */
 internal class IslandWindow(
-    private val context: Context,
+    host: Context,
     private val profile: DesktopProfile,
     private val command: (Long) -> Unit,
     private val resize: (Boolean) -> Unit,
     private val interaction: () -> Unit
 ) {
+    private val context = host.islandWindowContext()
     private val wm = context.getSystemService(WindowManager::class.java)
     private val settings = IslandSettings(context)
     private var style = settings.read().active(profile.lighting)
@@ -36,7 +37,13 @@ internal class IslandWindow(
     private var albumColor: Int? = null
     private var lastArt: Bitmap? = null
     private var playing = false
-    private val root = FrameLayout(context)
+    private var area = context.islandArea()
+    private val root: FrameLayout = object : FrameLayout(context) {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+            super.onConfigurationChanged(newConfig)
+            if (CarPlatform.universal) post(reflow)
+        }
+    }
     private val small = IslandCapsule(context)
     private var capturing = false
     private val capture = OutputMixVisualizer { data -> small.bars.sample(data) }
@@ -54,6 +61,7 @@ internal class IslandWindow(
     ).apply {
         gravity = Gravity.TOP or Gravity.START
         if (style.passthrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        fitIsland(context, style.passthrough)
         title = context.getString(R.string.island_title)
     }
     var visible = false
@@ -117,8 +125,24 @@ internal class IslandWindow(
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
     }
 
+    private val reflow = Runnable {
+        if (visible) {
+            val nextArea = context.islandArea()
+            if (nextArea != area) {
+                area = nextArea
+                position()
+                runCatching { wm.updateViewLayout(root, params) }.onFailure { hide() }
+            }
+        }
+    }
+
     init {
         root.id = R.id.island_capsule
+        if (CarPlatform.universal) root.setOnApplyWindowInsetsListener { view, insets ->
+            view.removeCallbacks(reflow)
+            view.post(reflow)
+            insets
+        }
         root.addView(small, -1, -1)
         root.addView(large, -1, -1)
         small.id = R.id.island_expand
@@ -173,8 +197,22 @@ internal class IslandWindow(
     }
 
     private fun position() {
-        val metrics = context.resources.displayMetrics
-        val bounds = style.bounds(metrics.widthPixels, metrics.heightPixels, expanded)
+        val bounds = style.bounds(area.width, area.height, expanded)
+        if (expanded) {
+            val scale = bounds.panelScale()
+            val layout = large.layoutParams
+            layout.width = maxOf(632, bounds.width)
+            layout.height = 216
+            large.layoutParams = layout
+            large.pivotX = 0f
+            large.pivotY = 0f
+            large.scaleX = scale
+            large.scaleY = scale
+            large.translationX = (bounds.width - layout.width * scale) / 2f
+            for (i in 0 until large.childCount) {
+                large.getChildAt(i).translationX = (layout.width - 632) / 2f
+            }
+        }
         params.x = bounds.left
         params.y = bounds.top
         params.width = bounds.width
@@ -237,11 +275,10 @@ internal class IslandWindow(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
-                    val metrics = context.resources.displayMetrics
-                    val dock = CarPlatform.dockWidth(metrics.widthPixels)
+                    val dock = CarPlatform.dockWidth(area.width)
                     style = if (edge == 0) initial.copy(x = maxOf(dock, initial.x + dx), y = initial.y + dy)
                     else {
-                        val limit = if (edge < 0) initial.x + initial.width - dock else metrics.widthPixels - initial.x
+                        val limit = if (edge < 0) initial.x + initial.width - dock else area.width - initial.x
                         val width = (initial.width + edge * dx).coerceIn(320, minOf(1000, maxOf(320, limit)))
                         initial.copy(width = width, x = if (edge < 0) initial.x + initial.width - width else initial.x)
                     }
@@ -254,9 +291,8 @@ internal class IslandWindow(
                     dragging = false
                     small.foreground = null
                     root.removeCallbacks(move)
-                    val metrics = context.resources.displayMetrics
                     style = if (event.actionMasked == MotionEvent.ACTION_CANCEL) settings.read().active(profile.lighting)
-                        else style.snapped(metrics.widthPixels, metrics.heightPixels)
+                        else style.snapped(area.width, area.height)
                     settings.savePlacement(style)
                     move.run()
                 }
@@ -270,14 +306,8 @@ internal class IslandWindow(
         expanded = open
         small.visibility = if (open) View.GONE else View.VISIBLE
         large.visibility = if (open) View.VISIBLE else View.GONE
+        area = context.islandArea()
         position()
-        val extra = params.width - 632
-        if (open) {
-            for (i in 0 until large.childCount) {
-                val view = large.getChildAt(i)
-                view.translationX = extra / 2f
-            }
-        }
         if (visible) wm.updateViewLayout(root, params) else wm.addView(root, params)
         visible = true
         updateBars()
@@ -286,6 +316,7 @@ internal class IslandWindow(
     fun hide() {
         if (visible) runCatching { wm.removeViewImmediate(root) }
         root.removeCallbacks(move)
+        root.removeCallbacks(reflow)
         movePending = false
         dragging = false
         small.foreground = null

@@ -70,7 +70,8 @@ internal fun IslandStyle.bounds(screenWidth: Int, screenHeight: Int, open: Boole
     val top = y.coerceIn(0, screenHeight - h)
     if (!open) return IslandBounds(left, top, w, h)
     val wide = maxOf(w, 632).coerceAtMost(available)
-    val tall = min(216, screenHeight)
+    val panelHeight = if (CarPlatform.universal) min(216, (216 * wide + 631) / 632) else 216
+    val tall = min(panelHeight, screenHeight)
     val expandedY = if (top + tall <= screenHeight) top else (top + h - tall).coerceAtLeast(0)
     return IslandBounds((left + (w - wide) / 2).coerceIn(dock, screenWidth - wide), expandedY, wide, tall)
 }

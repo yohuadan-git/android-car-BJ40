@@ -40,6 +40,33 @@ class UniversalPlatformTest {
         assertEquals(320, LauncherArea(0, 0).densityForWindow(320))
     }
 
+    @Test fun islandUsesAvailableAreaAndScalesAllExpandedControls() {
+        val safe = LauncherArea(1280, 720).inset(180, 80)
+        val style = IslandStyle(width = 900, x = 2000, y = 1400)
+        assertEquals(IslandBounds(200, 576, 900, 64), style.bounds(safe.width, safe.height, false))
+        assertEquals(IslandBounds(200, 424, 900, 216), style.bounds(safe.width, safe.height, true))
+        for (width in listOf(320, 480, 600, 632, 1024)) {
+            for (height in listOf(120, 216, 480)) {
+                val open = style.bounds(width, height, true)
+                val scale = open.panelScale()
+                assertTrue(scale in 0f..1f)
+                assertTrue(632 * scale <= open.width + 0.01f)
+                assertTrue(216 * scale <= open.height + 0.01f)
+                assertTrue(open.left >= 0 && open.left + open.width <= width)
+                assertTrue(open.top >= 0 && open.top + open.height <= height)
+            }
+        }
+        assertEquals(1f, style.bounds(1280, 720, true).panelScale(), 0f)
+        assertEquals(165, IslandStyle().bounds(480, 320, true).height)
+    }
+
+    @Test fun passThroughRespectsDevicePolicy() {
+        assertEquals(1f, overlayAlpha(false, 0.5f), 0f)
+        assertEquals(0.65f, overlayAlpha(true, 0.65f), 0f)
+        assertEquals(0.8f, overlayAlpha(true, null), 0f)
+        assertEquals(0f, overlayAlpha(true, 0f), 0f)
+    }
+
     @Test fun systemAppsAreSelectableButSelfRemainsHidden() {
         val own = "com.yohuadan.carlauncher"
         assertTrue(shouldShowLaunchableApp("sample.media", own, true, includeSystem = true))

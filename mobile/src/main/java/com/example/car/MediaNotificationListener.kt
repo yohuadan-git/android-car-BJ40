@@ -1,6 +1,8 @@
 package com.yohuadan.bj40launcher
 
+import android.app.AppOpsManager
 import android.app.Notification
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.CopyOnWriteArraySet
@@ -14,8 +16,27 @@ import java.util.concurrent.CopyOnWriteArraySet
 class MediaNotificationListener : NotificationListenerService() {
     private var island: MusicIsland? = null
 
+    private var monitoringOverlay = false
+    private val overlayChanged = AppOpsManager.OnOpChangedListener { _, changedPackage ->
+        if (changedPackage == packageName) mainExecutor.execute {
+            if (activeInstance === this && monitoringOverlay) updateIsland()
+        }
+    }
+
+    private fun monitorOverlay(enable: Boolean) {
+        if (!CarPlatform.universal || monitoringOverlay == enable) return
+        val ops = getSystemService(AppOpsManager::class.java) ?: return
+        // Some head units omit this callback. Keep checking the grant before each show.
+        runCatching {
+            if (enable) ops.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayChanged)
+            else ops.stopWatchingMode(overlayChanged)
+        }.onSuccess { monitoringOverlay = enable }
+    }
+
     private fun updateIsland() {
-        if (launcherOnScreen || !IslandSettings(this).enabled) {
+        val enabled = !launcherOnScreen && IslandSettings(this).enabled
+        monitorOverlay(enabled)
+        if (!enabled || (CarPlatform.universal && !Settings.canDrawOverlays(this))) {
             island?.stop()
             island = null
         } else if (island == null) {
@@ -31,6 +52,7 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        monitorOverlay(false)
         island?.stop()
         island = null
         if (activeInstance === this) activeInstance = null
@@ -95,6 +117,7 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        monitorOverlay(false)
         island?.stop()
         island = null
         if (activeInstance === this) activeInstance = null

@@ -21,8 +21,23 @@ class UniversalPlatformTest {
         assertEquals(ScreenLayout.STANDARD, screenLayout(1920, 1080, ScreenLayout.AUTO))
         assertEquals(ScreenLayout.WIDE, screenLayout(1740, 720, ScreenLayout.AUTO))
         assertEquals(ScreenLayout.COMPACT, screenLayout(1920, 720, ScreenLayout.COMPACT))
-        assertEquals(160, launcherDensity(1740, 720, 160))
-        assertTrue(launcherDensity(853, 432, 240) in 160..200)
+        assertEquals(160, LauncherArea(1740, 720).densityForWindow(160))
+        assertTrue(LauncherArea(1280, 648).densityForWindow(240) in 160..200)
+    }
+
+    @Test fun usableBoundsDetermineDensityAndColumns() {
+        assertEquals(ScreenLayout.COMPACT, screenLayout(1920, 619, ScreenLayout.WIDE))
+        assertEquals(ScreenLayout.WIDE, screenLayout(1920, 620, ScreenLayout.AUTO))
+        val full = LauncherArea(1440, 720)
+        val safe = full.inset(80, 48)
+        assertEquals(LauncherArea(1360, 672), safe)
+        assertEquals(full, full.inset(1440, 0))
+        assertEquals(ScreenLayout.STANDARD, screenLayout(safe.width, safe.height, ScreenLayout.WIDE))
+        assertEquals(120, LauncherArea(800, 360).densityForWindow(160))
+        assertEquals(125, LauncherArea(800, 408).densityForWindow(160))
+        assertEquals(160, LauncherArea(1920, 720).densityForWindow(160))
+        assertEquals(240, LauncherArea(3840, 1080).densityForWindow(160))
+        assertEquals(320, LauncherArea(0, 0).densityForWindow(320))
     }
 
     @Test fun systemAppsAreSelectableButSelfRemainsHidden() {

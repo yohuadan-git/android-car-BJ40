@@ -17,6 +17,25 @@ import org.junit.Test
 class UniversalLauncherTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun contentFitsSystemBarsAndCutouts() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            onView(withId(R.id.page_container)).check(matches(isDisplayed()))
+            scenario.onActivity { activity ->
+                val page = activity.findViewById<android.view.View>(R.id.page_container)
+                val location = IntArray(2)
+                page.getLocationInWindow(location)
+                assertTrue(page.width > 0 && page.height > 0)
+                if (android.os.Build.VERSION.SDK_INT >= 35) {
+                    val bars = page.rootWindowInsets.getInsetsIgnoringVisibility(
+                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                    assertTrue(location[0] >= bars.left && location[1] >= bars.top)
+                    assertTrue(location[0] + page.width <= page.rootView.width - bars.right)
+                    assertTrue(location[1] + page.height <= page.rootView.height - bars.bottom)
+                }
+            }
+        }
+    }
+
     @Test fun independentIdentityAndConfigurableNavigation() {
         assertEquals("com.yohuadan.carlauncher", context.packageName)
         assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.KILL_BACKGROUND_PROCESSES))
@@ -38,8 +57,15 @@ class UniversalLauncherTest {
                 onView(withId(R.id.personalization)).perform(click())
                 onView(withId(R.id.center_general)).perform(click())
                 onView(withId(R.id.platform_apps)).perform(click())
-                onView(withId(R.id.platform_boot)).perform(scrollTo(), click())
-                assertTrue(CarPlatform.bootEnabled(context))
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    prefs.edit().putBoolean("boot", true).apply()
+                    assertFalse(CarPlatform.bootEnabled(context))
+                    onView(withId(R.id.platform_home_role)).perform(scrollTo()).check(matches(isDisplayed()))
+                    onView(withId(R.id.platform_boot)).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+                } else {
+                    onView(withId(R.id.platform_boot)).perform(scrollTo(), click())
+                    assertTrue(CarPlatform.bootEnabled(context))
+                }
                 onView(withText(R.string.platform_nav)).perform(scrollTo(), click())
                 onView(withText(R.string.platform_default)).perform(click())
                 assertTrue(context.useAmap())

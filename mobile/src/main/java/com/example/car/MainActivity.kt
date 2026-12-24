@@ -239,12 +239,14 @@ class MainActivity : Activity() {
         super.attachBaseContext(base)
         if (!CarPlatform.universal) return
         val config = base.resources.configuration
-        val dpi = launcherDensity(config.screenWidthDp, config.screenHeightDp, config.densityDpi)
-        if (dpi != config.densityDpi) {
+        val area = base.launcherArea()
+        val dpi = area.densityForWindow(config.densityDpi)
+        if (dpi > 0 && area.width > 0 && area.height > 0 &&
+            (dpi != config.densityDpi || Build.VERSION.SDK_INT >= 35)) {
             applyOverrideConfiguration(android.content.res.Configuration().apply {
                 densityDpi = dpi
-                screenWidthDp = config.screenWidthDp * config.densityDpi / dpi
-                screenHeightDp = config.screenHeightDp * config.densityDpi / dpi
+                screenWidthDp = area.width * 160 / dpi
+                screenHeightDp = area.height * 160 / dpi
             })
         }
     }
@@ -266,7 +268,11 @@ class MainActivity : Activity() {
             }
         }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        setContentView(createHomeView())
+        setContentView(createHomeView().also { it.fitLauncherInsets() })
+        if (CarPlatform.universal && Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::handleLauncherBack)
+        }
         renderFavorites()
         if (CarPlatform.universal && savedInstanceState?.getBoolean("return_general") == true) {
             foreground.post { if (!isFinishing && !isDestroyed) showSettingsCenter(general = true) }
@@ -404,7 +410,9 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    override fun onBackPressed() {
+    override fun onBackPressed() = handleLauncherBack()
+
+    private fun handleLauncherBack() {
         if (closeArt()) return
         if (currentLayoutMode == LayoutMode.MUSIC && musicPage?.closePicker() != true) {
             applyLayoutMode(LayoutMode.CLASSIC, persist = true)
@@ -968,8 +976,14 @@ class MainActivity : Activity() {
             }
         }
         page.entry(R.string.platform_hidden) { chooseTarget(null) }
-        page.toggle(R.string.platform_boot, CarPlatform.bootEnabled(this), R.id.platform_boot) {
-            platformPrefs().edit().putBoolean("boot", it).apply()
+        if (Build.VERSION.SDK_INT >= 29) {
+            page.entry(R.string.center_home, getString(R.string.platform_system_boot), R.id.platform_home_role) {
+                chooseHome()
+            }
+        } else {
+            page.toggle(R.string.platform_boot, CarPlatform.bootEnabled(this), R.id.platform_boot) {
+                platformPrefs().edit().putBoolean("boot", it).apply()
+            }
         }
         page.note(R.string.platform_mappings)
         host.detail(R.string.platform_apps, page)
@@ -977,12 +991,12 @@ class MainActivity : Activity() {
 
     private fun platformGuide(host: SettingsCenter) {
         val page = SettingsList(this, accent)
-        val metrics = resources.displayMetrics
+        val area = launcherArea()
         page.note(R.string.platform_tips)
-        page.entry(R.string.platform_apps, getString(R.string.platform_display, metrics.widthPixels,
-            metrics.heightPixels, metrics.densityDpi, getString(screen.label))) { platformSettings(host) }
+        page.entry(R.string.platform_apps, getString(R.string.platform_display, area.width,
+            area.height, resources.displayMetrics.densityDpi, getString(screen.label))) { platformSettings(host) }
         page.entry(R.string.center_permissions) { permissionsPage(host) }
-        page.entry(R.string.center_home) { external(Intent(Settings.ACTION_HOME_SETTINGS)) }
+        page.entry(R.string.center_home) { chooseHome() }
         page.entry(R.string.center_finished_setup) {
             platformPrefs().edit().putBoolean("guided", true).apply()
             host.select(0)
@@ -1200,10 +1214,9 @@ class MainActivity : Activity() {
                         }
                     })
                 }
-                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                val summary = entry(R.string.center_home) { external(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                val summary = entry(R.string.center_home) { chooseHome() }
                 panel.refreshPermissions = {
-                    val mine = home.resolveActivity(packageManager)?.packageName == packageName
+                    val mine = isCurrentHome()
                     summary.setText(if (mine) R.string.center_default else R.string.center_other)
                 }
                 panel.refreshPermissions?.invoke()
@@ -1230,6 +1243,12 @@ class MainActivity : Activity() {
         panel.select(if (openMappings || general) 3 else 0)
         if (openMappings) platformSettings(panel)
         dialog.show()
+        if (CarPlatform.universal && Build.VERSION.SDK_INT >= 33) {
+            dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                if (!panel.back()) dialog.dismiss()
+            }
+        }
     }
 
     private fun settingsThemes(store: MusicThemeStore): View {
@@ -1611,7 +1630,6 @@ class MainActivity : Activity() {
 
         foreground = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(36), dp(20), dp(36), dp(24))
         }
         homeHeader = createHeader()
         foreground.addView(homeHeader, linearParams(MATCH_PARENT, dp(if (compact) 68 else 88)))
@@ -1979,7 +1997,9 @@ class MainActivity : Activity() {
         )
         clipToOutline = true
         setOnClickListener { shortcutManager.openAmap() }
-        addView(RoutePreviewView(context), frameParams(MATCH_PARENT, MATCH_PARENT))
+        addView(RoutePreviewView(context).apply {
+            if (CarPlatform.universal) alpha = if (compact) 0.2f else 0.52f
+        }, frameParams(MATCH_PARENT, MATCH_PARENT))
 
         val overlay = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -2869,9 +2889,12 @@ class MainActivity : Activity() {
                 surface.animate().translationY(0f).alpha(1f).setDuration(180).start()
             }
             dialog.window?.apply {
+                val metrics = resources.displayMetrics
+                val area = if (CarPlatform.universal) launcherArea()
+                    else LauncherArea(metrics.widthPixels, metrics.heightPixels)
                 setLayout(
-                    (resources.displayMetrics.widthPixels * widthFraction).toInt(),
-                    (resources.displayMetrics.heightPixels * heightFraction).toInt()
+                    (area.width * widthFraction).toInt(),
+                    (area.height * heightFraction).toInt()
                 )
                 setGravity(Gravity.CENTER)
             }

@@ -36,7 +36,7 @@ internal enum class ScreenLayout(val label: Int) {
 }
 
 internal fun screenLayout(widthDp: Int, heightDp: Int, requested: ScreenLayout): ScreenLayout {
-    if (widthDp < 1120 || heightDp < 540 || requested == ScreenLayout.COMPACT) return ScreenLayout.COMPACT
+    if (widthDp < 1120 || heightDp < 620 || requested == ScreenLayout.COMPACT) return ScreenLayout.COMPACT
     if (requested == ScreenLayout.STANDARD || widthDp < 1420) return ScreenLayout.STANDARD
     if (requested == ScreenLayout.WIDE || widthDp >= heightDp * 2) return ScreenLayout.WIDE
     return ScreenLayout.STANDARD
@@ -79,8 +79,10 @@ internal fun Context.launchTargets(home: Boolean): List<TargetApp> {
     }.distinctBy { it.component }.sortedBy { it.label }.toList()
 }
 
-// Some head units advertise tablet densities on a short panel. Scale only our activity.
-internal fun launcherDensity(widthDp: Int, heightDp: Int, dpi: Int): Int {
-    if (widthDp <= 0 || heightDp <= 0 || dpi <= 0) return dpi
-    return minOf(dpi, dpi * widthDp / 1000, dpi * heightDp / 520).coerceAtLeast(minOf(120, dpi))
+// Scale only the launcher. Keep controls legible on large low-density displays.
+internal fun LauncherArea.densityForWindow(dpi: Int): Int {
+    if (width <= 0 || height <= 0 || dpi <= 0) return dpi
+    val largePanel = minOf(width * 160 / 1740, height * 160 / 720)
+    val fit = minOf(width * 160 / 1000, height * 160 / 520)
+    return maxOf(dpi, largePanel).coerceAtMost(fit).coerceAtLeast(minOf(120, dpi))
 }

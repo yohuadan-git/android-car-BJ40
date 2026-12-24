@@ -1,4 +1,6 @@
 <resources>
+    <item name="platform_home_role" type="id" />
+    <string name="platform_system_boot">开机由系统启动默认桌面</string>
     <item name="platform_apps" type="id" />
     <item name="platform_boot" type="id" />
     <item name="platform_guide" type="id" />

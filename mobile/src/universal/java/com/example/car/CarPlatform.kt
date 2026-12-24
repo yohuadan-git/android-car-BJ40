@@ -7,8 +7,9 @@ internal object CarPlatform {
     const val filePrefix = "QingXing"
     const val backupFormat = "qingxing.launcher"
     fun dockWidth(width: Int) = 0
-    fun bootEnabled(context: Context) = context.getSharedPreferences("platform", Context.MODE_PRIVATE)
-        .getBoolean("boot", false)
+    fun bootEnabled(context: Context) = android.os.Build.VERSION.SDK_INT < 29 &&
+        context.getSharedPreferences("platform", Context.MODE_PRIVATE)
+            .getBoolean("boot", false)
     val protectedPackages = emptySet<String>()
     val diagnosticPackages = emptyList<String>()
     val services = emptyList<Pair<String, String>>()

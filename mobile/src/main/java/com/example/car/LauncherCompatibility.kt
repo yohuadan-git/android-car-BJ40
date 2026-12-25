@@ -10,7 +10,9 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 
-internal fun Context.isCurrentHome(): Boolean {
+internal fun Context.isCurrentHome(): Boolean = currentHomeStatus() == true
+
+internal fun Context.currentHomeStatus(): Boolean? {
     if (CarPlatform.universal && Build.VERSION.SDK_INT >= 29) {
         runCatching {
             getSystemService(RoleManager::class.java)?.takeIf { it.isRoleAvailable(RoleManager.ROLE_HOME) }
@@ -19,8 +21,8 @@ internal fun Context.isCurrentHome(): Boolean {
     }
     return runCatching {
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            .resolveActivity(packageManager)?.packageName == packageName
-    }.getOrDefault(false)
+            .resolveActivity(packageManager)?.let { it.packageName == packageName }
+    }.getOrNull()
 }
 
 internal fun Activity.chooseHome() {

@@ -1,0 +1,41 @@
+<resources>
+    <item type="id" name="setup_start" />
+    <item type="id" name="setup_skip" />
+    <item type="id" name="setup_finish" />
+    <item type="id" name="setup_display" />
+    <item type="id" name="setup_nav" />
+    <item type="id" name="setup_factory" />
+    <item type="id" name="setup_home" />
+    <item type="id" name="setup_island" />
+    <item type="id" name="setup_listener" />
+    <item type="id" name="setup_overlay" />
+    <item type="id" name="setup_usage" />
+    <item type="id" name="setup_audio" />
+    <string name="setup_skip">跳过</string>
+    <string name="setup_finish">完成引导</string>
+    <string name="setup_intro">请在驻车时设置。可以先用桌面，稍后从「通用」重新打开引导。</string>
+    <string name="setup_display">Android %1$s　·　%2$s</string>
+    <string name="setup_fit">原厂栏遮挡了按钮？点这里调整留白</string>
+    <string name="setup_apps">配置车机应用</string>
+    <string name="setup_app_hint">蓝牙、收音机、手机互联等</string>
+    <string name="setup_factory_missing">未选，点按选择其他主屏</string>
+    <string name="setup_nav_missing">未找到高德，点按选择</string>
+    <string name="setup_access">音乐权限（可选）</string>
+    <string name="setup_audio_info">桌面无需授权即可使用。通知使用权用于读取媒体信息和控制播放，录音权限仅用于音频波形。音乐岛需悬浮窗权限，按前台应用筛选时才需使用情况访问权限。</string>
+    <string name="setup_island">音乐岛权限</string>
+    <string name="setup_need_listener">缺少通知使用权</string>
+    <string name="setup_need_overlay">缺少悬浮窗权限</string>
+    <string name="setup_need_usage">筛选需使用情况访问权限</string>
+    <string name="setup_unknown">无法检测，点按查看</string>
+    <string name="setup_island_ready">已满足，显示效果待实测</string>
+    <string name="setup_media_on">媒体控制已授权</string>
+    <string name="setup_media_off">媒体控制未授权</string>
+    <string name="setup_app_details">前往应用详情</string>
+    <string name="setup_no_settings">系统未提供可用入口，请在原厂设置中检查权限</string>
+    <string name="setup_home_hint">确认原厂桌面能返回，并驻车检查倒车影像、空调弹窗和唤醒后，再选择默认桌面。完成引导不会更改默认桌面。</string>
+    <string name="setup_home_manual">未设为默认，点按选择</string>
+    <string name="setup_home_old">Android 9 可在车机应用管理中选择开机启动。固件可能限制后台启动。</string>
+    <string name="setup_home_new">Android 10 及以上由系统管理默认桌面的启动。</string>
+    <string name="setup_no_home">未发现可选主屏</string>
+    <string name="setup_home_count">有 %1$d 个候选，点按选择</string>
+</resources>

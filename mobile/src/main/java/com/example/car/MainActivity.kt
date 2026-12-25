@@ -94,6 +94,7 @@ class MainActivity : Activity() {
     private lateinit var heroLabel: TextView
     private var meterPanel: MeterPanel? = null
     private var reopenGeneral = false
+    private var reopenGuide = false
     private var pendingReport: DiagnosticReport? = null
     private val navigation by lazy { AmapMonitor(this, ::renderGuide) }
     private lateinit var routeTitle: TextView
@@ -286,14 +287,27 @@ class MainActivity : Activity() {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::handleLauncherBack)
         }
         renderFavorites()
-        if (CarPlatform.universal && savedInstanceState?.getBoolean("return_general") == true) {
-            foreground.post { if (!isFinishing && !isDestroyed) showSettingsCenter(general = true) }
+        if (CarPlatform.universal && savedInstanceState != null) {
+            val guide = savedInstanceState.getBoolean("return_guide")
+            val general = savedInstanceState.getBoolean("return_general")
+            if (guide || general) foreground.post {
+                if (!isFinishing && !isDestroyed) showSettingsCenter(general = general, setup = guide)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (CarPlatform.universal) {
+            setIntent(intent)
+            refreshSetupPrompt()
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (reopenGeneral) outState.putBoolean("return_general", true)
+        if (reopenGuide) outState.putBoolean("return_guide", true)
     }
 
     override fun onStart() {
@@ -409,6 +423,11 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (CarPlatform.universal && requestCode == AUDIO_TRACK_PERMISSION_REQUEST_CODE &&
+            grantResults.isNotEmpty()) {
+            platformPrefs().edit().putBoolean("audio_denied",
+                grantResults.first() != PackageManager.PERMISSION_GRANTED).apply()
+        }
         center?.refreshPermissions?.invoke()
         when (requestCode) {
             AUDIO_TRACK_PERMISSION_REQUEST_CODE -> {
@@ -797,6 +816,7 @@ class MainActivity : Activity() {
     }
 
     private var center: SettingsCenter? = null
+    private var setupPrompt: View? = null
     private var confirmation: Dialog? = null
     private var refreshWallpaper: (() -> Unit)? = null
 
@@ -819,6 +839,10 @@ class MainActivity : Activity() {
 
     private fun openOverlaySettings() {
         val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        if (CarPlatform.universal) {
+            openAccessSettings(intent, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION), appDetails())
+            return
+        }
         runCatching { startActivity(intent) }
             .recoverCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
             .onFailure { LauncherToast.show(this, R.string.media_settings_failed) }
@@ -849,24 +873,34 @@ class MainActivity : Activity() {
     }
 
     private fun permissionsPage(panel: SettingsCenter) {
-        val checks = mutableListOf<() -> Unit>()
         val page = SettingsList(this, accent)
-        fun permission(title: Int, granted: () -> Boolean, click: () -> Unit) {
-            val state = page.entry(title, click = click)
-            checks.add { state.setText(if (granted()) R.string.center_allowed else R.string.center_grant) }
+        page.note(if (CarPlatform.universal) R.string.setup_audio_info else R.string.center_enable_hint)
+        val listener = page.entry(R.string.island_listener, viewId = R.id.setup_listener,
+            click = ::openMediaAccessSettings)
+        val overlay = page.entry(R.string.island_overlay, viewId = R.id.setup_overlay,
+            click = ::openOverlaySettings)
+        val usage = page.entry(R.string.island_usage, viewId = R.id.setup_usage) { openUsageAccess() }
+        val audio = page.entry(R.string.center_audio, viewId = R.id.setup_audio) {
+            when {
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                    requestAudioTrackPermission()
+                CarPlatform.universal -> openAccessSettings(appDetails())
+                else -> external(appDetails())
+            }
         }
-        page.note(R.string.center_enable_hint)
-        permission(R.string.island_listener, ::hasNotificationAccess, ::openMediaAccessSettings)
-        permission(R.string.island_overlay, { Settings.canDrawOverlays(this) }, ::openOverlaySettings)
-        permission(R.string.island_usage, ::canReadUsage) { external(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-        fun audio() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        permission(R.string.center_audio, ::audio) {
-            if (audio()) external(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-            else requestAudioTrackPermission()
+        panel.detail(R.string.center_permissions, page) {
+            val access = launcherAccess(if (CarPlatform.universal) notificationGrant() else hasNotificationAccess())
+            fun label(allowed: Boolean?) = when (allowed) {
+                true -> R.string.center_allowed
+                false -> R.string.center_grant
+                null -> R.string.setup_unknown
+            }
+            listener.setText(label(access.notifications))
+            overlay.setText(label(access.overlay))
+            usage.setText(label(access.usage))
+            audio.setText(if (access.audio == false && needsAudioSettings()) R.string.setup_app_details
+                else label(access.audio))
         }
-        panel.detail(R.string.center_permissions, page)
-        panel.refreshPermissions = { checks.forEach { it() } }
-        panel.refreshPermissions?.invoke()
     }
 
     private fun confirmReset(title: Int, reset: () -> Unit) {
@@ -947,6 +981,7 @@ class MainActivity : Activity() {
         if (!CarPlatform.universal) return
         refreshNavigationTarget()
         refreshMappings?.invoke()
+        center?.takeIf { it.detailTitle == R.string.platform_guide }?.refreshPermissions?.invoke()
         activeDialog?.findViewById<ShortcutPicker>(R.id.platform_picker_view)?.reload()
     }
 
@@ -981,19 +1016,89 @@ class MainActivity : Activity() {
         host.detail(R.string.platform_apps, page)
     }
 
+    private fun refreshSetupPrompt() {
+        val prompt = setupPrompt ?: return
+        val show = needsSetup(intent?.hasCategory(Intent.CATEGORY_HOME) == true)
+        prompt.visibility = if (show) View.VISIBLE else View.GONE
+        badge.visibility = if (show) View.GONE else View.VISIBLE
+        welcome.visibility = badge.visibility
+    }
+
+    private fun dockSettings(panel: SettingsCenter) {
+        val fromGuide = panel.detailTitle == R.string.platform_guide
+        val controls = SettingsList(this, accent)
+        controls.dockControls(clearance, systemArea) { next ->
+            platformPrefs().edit().putInt("dock_x", next.horizontal)
+                .putInt("dock_y", next.vertical).apply()
+            reopenGuide = fromGuide
+            reopenGeneral = !fromGuide
+            recreate()
+        }
+        panel.detail(R.string.dock_clearance, controls)
+    }
+
     private fun platformGuide(host: SettingsCenter) {
         val page = SettingsList(this, accent)
-        val area = clearance.remaining(systemArea)
-        page.note(R.string.platform_tips)
-        page.entry(R.string.platform_apps, getString(R.string.platform_display, area.width,
-            area.height, resources.displayMetrics.densityDpi, getString(screen.label))) { platformSettings(host) }
-        page.entry(R.string.center_permissions) { permissionsPage(host) }
-        page.entry(R.string.center_home) { chooseHome() }
-        page.entry(R.string.center_finished_setup) {
-            platformPrefs().edit().putBoolean("guided", true).apply()
-            host.select(0)
+        val area = if (foreground.width > 0 && foreground.height > 0)
+            LauncherArea(foreground.width, foreground.height) else clearance.remaining(systemArea)
+        val display = getString(R.string.platform_display, area.width, area.height,
+            resources.displayMetrics.densityDpi, getString(screen.label))
+        page.note(R.string.setup_intro)
+        page.info(getString(R.string.setup_display, Build.VERSION.RELEASE, display), R.id.setup_display)
+        page.entry(R.string.dock_clearance, getString(R.string.setup_fit)) { dockSettings(host) }
+        val factory = page.entry(R.string.factory_launcher, viewId = R.id.setup_factory) {
+            chooseTarget(CarShortcut.HOME)
         }
-        host.detail(R.string.platform_guide, page)
+        val nav = page.entry(R.string.platform_nav, viewId = R.id.setup_nav) { selectNavigationApp() }
+        page.entry(R.string.setup_apps, getString(R.string.setup_app_hint), R.id.platform_apps) {
+            platformSettings(host)
+        }
+        val media = page.entry(R.string.setup_access, viewId = R.id.center_permissions) { permissionsPage(host) }
+        val island = page.entry(R.string.setup_island, viewId = R.id.setup_island) { permissionsPage(host) }
+        page.note(R.string.setup_home_hint)
+        val home = page.entry(R.string.center_home, viewId = R.id.setup_home) { chooseHome() }
+        page.note(if (Build.VERSION.SDK_INT >= 29) R.string.setup_home_new else R.string.setup_home_old)
+        val finish = dialogActionButton(R.string.setup_finish, true).apply {
+            id = R.id.setup_finish
+            setOnClickListener {
+                platformPrefs().edit().putBoolean("guided", true).remove("guide_skipped").apply()
+                refreshSetupPrompt()
+                activeDialog?.dismiss()
+            }
+        }
+        var checkVersion = 0
+        host.detail(R.string.platform_guide, page, finish) {
+            val access = launcherAccess()
+            val version = ++checkVersion
+            if (mappedApp(CarShortcut.HOME) != null) {
+                factory.text = shortcutSummary(CarShortcut.HOME)
+            } else {
+                factory.setText(R.string.setup_factory_missing)
+                appLoader.execute {
+                    val count = runCatching { applicationContext.launchTargets(true).size }.getOrNull()
+                    mainHandler.post {
+                        if (version != checkVersion || !page.isAttachedToWindow || isDestroyed) return@post
+                        factory.text = when (count) {
+                            null -> getString(R.string.setup_unknown)
+                            0 -> getString(R.string.setup_no_home)
+                            else -> getString(R.string.setup_home_count, count)
+                        }
+                    }
+                }
+            }
+            nav.text = shortcutSummary(CarShortcut.NAVIGATION)
+            media.setText(when (access.notifications) {
+                true -> R.string.setup_media_on
+                false -> R.string.setup_media_off
+                null -> R.string.setup_unknown
+            })
+            island.setText(access.islandStatus(IslandSettings(this).rule.mode != IslandMode.ALL))
+            home.setText(when (currentHomeStatus()) {
+                true -> R.string.center_default
+                false -> R.string.setup_home_manual
+                null -> R.string.setup_unknown
+            })
+        }
     }
 
     internal fun selectNavigationApp() {
@@ -1070,7 +1175,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showSettingsCenter(openMappings: Boolean = false, general: Boolean = false) {
+    private fun showSettingsCenter(openMappings: Boolean = false, general: Boolean = false, setup: Boolean = false) {
         val panel = SettingsCenter(this, accent)
         val dialog = createLauncherDialog(R.string.center_title, R.string.center_hint,
             R.drawable.ic_settings, panel, 1f, 1f)
@@ -1090,7 +1195,7 @@ class MainActivity : Activity() {
         fun labels(array: Int) = resources.getStringArray(array).toList()
         panel.tab(R.id.desktop_settings, R.string.center_desktop, R.drawable.ic_home) {
             page {
-                if (CarPlatform.universal && !platformPrefs().getBoolean("guided", false)) {
+                if (needsSetup(homeLaunch = false)) {
                     entry(R.string.platform_guide, getString(R.string.platform_setup), R.id.platform_guide) {
                         platformGuide(panel)
                     }
@@ -1202,16 +1307,7 @@ class MainActivity : Activity() {
                 if (CarPlatform.universal) {
                     entry(R.string.platform_apps, viewId = R.id.platform_apps) { platformSettings(panel) }
                     entry(R.string.platform_guide, viewId = R.id.platform_guide) { platformGuide(panel) }
-                    entry(R.string.dock_clearance) {
-                        val controls = SettingsList(this@MainActivity, accent)
-                        controls.dockControls(clearance, systemArea) { next ->
-                            platformPrefs().edit().putInt("dock_x", next.horizontal)
-                                .putInt("dock_y", next.vertical).apply()
-                            reopenGeneral = true
-                            recreate()
-                        }
-                        panel.detail(R.string.dock_clearance, controls)
-                    }
+                    entry(R.string.dock_clearance) { dockSettings(panel) }
                     choose(R.string.platform_layout, ScreenLayout.entries.map { getString(it.label) },
                         requestedLayout().ordinal) { choice ->
                         if (choice != requestedLayout().ordinal) {
@@ -1271,6 +1367,7 @@ class MainActivity : Activity() {
         }
         panel.select(if (openMappings || general) 3 else 0)
         if (openMappings) platformSettings(panel)
+        if (setup) platformGuide(panel)
         dialog.show()
         if (CarPlatform.universal && Build.VERSION.SDK_INT >= 33) {
             dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -1620,10 +1717,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun needsAudioSettings(): Boolean = CarPlatform.universal &&
+        platformPrefs().getBoolean("audio_denied", false) &&
+        !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+
     private fun requestAudioTrackPermission() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             audioTrackUnavailableNotified = false
             updateOutputMixVisualizerState()
+            return
+        }
+        if (needsAudioSettings()) {
+            openAccessSettings(appDetails())
             return
         }
         requestPermissions(
@@ -1811,6 +1916,23 @@ class MainActivity : Activity() {
             setPadding(dp(10), 0, dp(22), 0)
         }
         addView(welcome, linearParams(WRAP_CONTENT, WRAP_CONTENT))
+        if (CarPlatform.universal) {
+            val prompt = LinearLayout(context)
+            prompt.addView(dialogActionButton(R.string.platform_setup, true).apply {
+                id = R.id.setup_start
+                setOnClickListener { showSettingsCenter(setup = true) }
+            }, dp(116), MATCH_PARENT)
+            prompt.addView(dialogActionButton(R.string.setup_skip, false).apply {
+                id = R.id.setup_skip
+                setOnClickListener {
+                    platformPrefs().edit().putBoolean("guide_skipped", true).apply()
+                    refreshSetupPrompt()
+                }
+            }, linearParams(dp(74), MATCH_PARENT).apply { marginStart = dp(8) })
+            addView(prompt, linearParams(WRAP_CONTENT, dp(52)).apply { marginEnd = dp(12) })
+            setupPrompt = prompt
+            refreshSetupPrompt()
+        }
         if (ENABLE_MUSIC) {
             addView(createPageIndicator().apply {
                 setOnClickListener { applyLayoutMode(LayoutMode.MUSIC, persist = true) }
@@ -3377,6 +3499,7 @@ class MainActivity : Activity() {
     }
 
     private fun hasNotificationAccess(): Boolean {
+        if (CarPlatform.universal) return notificationGrant() == true
         val enabledListeners = Settings.Secure.getString(
             contentResolver,
             ENABLED_NOTIFICATION_LISTENERS_SETTING
@@ -3387,6 +3510,10 @@ class MainActivity : Activity() {
     }
 
     private fun openMediaAccessSettings() {
+        if (CarPlatform.universal) {
+            openAccessSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), appDetails())
+            return
+        }
         runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             .onFailure {
                 LauncherToast.show(this, R.string.media_settings_failed)

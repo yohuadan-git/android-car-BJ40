@@ -15,7 +15,6 @@
     <string name="platform_boot">开机尝试启动桌面</string>
     <string name="platform_guide">首次使用与兼容性</string>
     <string name="platform_setup">设置车机</string>
-    <string name="platform_tips">请驻车选择导航和原厂桌面，测试返回、倒车影像和空调弹窗后，再决定是否设为默认桌面。系统可能限制开机启动和悬浮窗。</string>
     <string name="platform_hint">高德车机版可用时默认打开。其他导航仅支持启动。原厂桌面仅列出系统提供的其他主屏应用，其余入口请选择可启动的应用。</string>
     <string name="platform_picker">选择应用</string>
     <string name="platform_no_apps">未发现可选应用</string>
@@ -37,7 +36,6 @@
     <string name="platform_hidden">隐藏应用</string>
     <string name="platform_target">%1$s　·　%2$s</string>
     <string name="platform_hidden_hint">勾选后从应用列表和常用应用隐藏，取消勾选即可恢复。系统设置始终保留。</string>
-    <string name="center_finished_setup">了解，返回桌面设置</string>
     <string name="platform_choose_nav">未发现高德车机版，点按选择其他导航应用</string>
     <string name="dock_clearance">原厂栏避让</string>
     <string name="dock_horizontal">左右留白</string>

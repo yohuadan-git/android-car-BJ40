@@ -46,7 +46,7 @@ internal fun Context.shortcutSummary(slot: CarShortcut): String {
     if (component == null) return getString(when (slot) {
         CarShortcut.NAVIGATION -> if (runCatching {
             packageManager.getLaunchIntentForPackage(AMAP_PACKAGE)
-        }.getOrNull() == null) R.string.platform_none else R.string.amap
+        }.getOrNull() == null) R.string.setup_nav_missing else R.string.amap
         CarShortcut.HOME -> R.string.platform_home
         CarShortcut.SETTINGS -> R.string.platform_system_default
         else -> R.string.platform_none

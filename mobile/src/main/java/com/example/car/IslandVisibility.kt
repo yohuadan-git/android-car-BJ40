@@ -23,11 +23,13 @@ internal data class IslandRule(val mode: IslandMode = IslandMode.ALL, val packag
 }
 
 @Suppress("DEPRECATION")
-internal fun Context.canReadUsage() = runCatching {
+internal fun Context.usageGrant(): Boolean? = runCatching {
     getSystemService(AppOpsManager::class.java).checkOpNoThrow(
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName
     ) == AppOpsManager.MODE_ALLOWED
-}.getOrDefault(false)
+}.getOrNull()
+
+internal fun Context.canReadUsage() = usageGrant() == true
 
 /** Only the latest foreground package lives in memory. No polling in unrestricted mode. */
 internal class IslandVisibility(

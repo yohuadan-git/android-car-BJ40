@@ -1,7 +1,6 @@
 package com.yohuadan.bj40launcher
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
@@ -100,10 +99,7 @@ internal class IslandSettingsView(
 
     private val notification = action(listener)
     private val floating = action(overlay)
-    private val usage = action {
-        runCatching { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-            .onFailure { LauncherToast.show(context, R.string.media_settings_failed) }
-    }
+    private val usage = action { context.openUsageAccess() }
 
     private val tabs = LinearLayout(context)
     private val pages = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }

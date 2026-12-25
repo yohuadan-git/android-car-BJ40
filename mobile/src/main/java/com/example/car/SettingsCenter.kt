@@ -56,7 +56,7 @@ internal class SettingsCenter @JvmOverloads constructor(
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
     private val pages = mutableListOf<() -> View>()
     private var selected = 0
-    private data class Detail(val title: Int, val view: View, val actions: View?)
+    private data class Detail(val title: Int, val view: View, val actions: View?, val refresh: (() -> Unit)?)
     private val stack = mutableListOf<Detail>()
     private val offsets = mutableMapOf<Int, Int>()
     val detailTitle get() = stack.lastOrNull()?.title
@@ -109,9 +109,9 @@ internal class SettingsCenter @JvmOverloads constructor(
         if (y > 0) view.post { if (view.parent === content) view.scrollTo(0, y) }
     }
 
-    fun detail(title: Int, view: View, actions: View? = null) {
+    fun detail(title: Int, view: View, actions: View? = null, refresh: (() -> Unit)? = null) {
         clearPage()
-        val page = Detail(title, view, actions)
+        val page = Detail(title, view, actions, refresh)
         stack.add(page)
         display(page)
     }
@@ -126,10 +126,14 @@ internal class SettingsCenter @JvmOverloads constructor(
         }, LayoutParams(0, -1, 1f))
         page.actions?.let {
             (it.parent as? LinearLayout)?.removeView(it)
-            header.addView(it, LayoutParams(0, -1, 1.35f))
+            val params = if (it is Button) LayoutParams(px(156), -1).apply { marginStart = px(12) }
+                else LayoutParams(0, -1, 1.35f)
+            header.addView(it, params)
         }
         content.addView(header, -1, px(54))
         content.addView(page.view, LayoutParams(-1, 0, 1f))
+        refreshPermissions = page.refresh
+        page.refresh?.invoke()
     }
 
     fun back(): Boolean {
@@ -173,7 +177,10 @@ internal class SettingsList @JvmOverloads constructor(
         }, 56)
     }
 
-    fun note(title: Int) = row(label(context.getString(title), 18f).apply {
+    fun note(title: Int) = info(context.getString(title))
+
+    fun info(text: String, viewId: Int = View.NO_ID) = row(label(text, 18f).apply {
+        id = viewId
         setTextColor(MUTED)
         setPadding(px(12), px(8), px(12), px(8))
     }, -1)

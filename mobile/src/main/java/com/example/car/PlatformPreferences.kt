@@ -24,12 +24,6 @@ internal fun Context.mappedApp(slot: CarShortcut): ComponentName? =
 internal fun Context.useAmap(): Boolean =
     mappedApp(CarShortcut.NAVIGATION)?.packageName?.let { it == AMAP_PACKAGE } ?: true
 
-internal fun Context.launchMapped(slot: CarShortcut, component: ComponentName) {
-    val category = if (slot == CarShortcut.HOME) Intent.CATEGORY_HOME else Intent.CATEGORY_LAUNCHER
-    startActivity(Intent(Intent.ACTION_MAIN).addCategory(category).setComponent(component)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-}
-
 internal enum class ScreenLayout(val label: Int) {
     AUTO(R.string.platform_auto), COMPACT(R.string.platform_compact),
     STANDARD(R.string.platform_standard), WIDE(R.string.platform_wide)
@@ -54,35 +48,61 @@ internal fun Context.shortcutSummary(slot: CarShortcut): String {
             packageManager.getLaunchIntentForPackage(AMAP_PACKAGE)
         }.getOrNull() == null) R.string.platform_none else R.string.amap
         CarShortcut.HOME -> R.string.platform_home
-        CarShortcut.SETTINGS -> R.string.car_settings
+        CarShortcut.SETTINGS -> R.string.platform_system_default
         else -> R.string.platform_none
     })
-    return runCatching {
-        packageManager.getActivityInfo(component, 0).loadLabel(packageManager).toString()
-    }.getOrElse { getString(R.string.platform_missing) }
+    return resolveShortcut(slot, component)?.label ?: getString(R.string.platform_missing)
 }
 
 internal data class TargetApp(val component: ComponentName, val label: String)
 
+internal fun eligibleShortcut(
+    owner: String, pkg: String, activity: String, exported: Boolean, enabled: Boolean, permitted: Boolean
+): Boolean = exported && enabled && permitted && pkg != owner && pkg != "android" &&
+    !activity.endsWith(".FallbackHome")
+
 @Suppress("DEPRECATION")
-internal fun Context.launchTargets(home: Boolean): List<TargetApp> {
+internal fun Context.launchTargets(home: Boolean, onlyPackage: String? = null): List<TargetApp> {
     val category = if (home) Intent.CATEGORY_HOME else Intent.CATEGORY_LAUNCHER
-    val query = Intent(Intent.ACTION_MAIN).addCategory(category)
+    val query = Intent(Intent.ACTION_MAIN).addCategory(category).setPackage(onlyPackage)
     val pm = packageManager
     return pm.queryIntentActivities(query, 0).asSequence().mapNotNull { result ->
         val info = result.activityInfo ?: return@mapNotNull null
-        if (!info.exported || !info.enabled || info.packageName == packageName ||
-            info.packageName == "android" || info.name.endsWith(".FallbackHome")) return@mapNotNull null
-        if (info.permission != null && checkSelfPermission(info.permission) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED) return@mapNotNull null
-        TargetApp(ComponentName(info.packageName, info.name), info.loadLabel(pm).toString())
+        val permitted = info.permission == null ||
+            checkSelfPermission(info.permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!eligibleShortcut(packageName, info.packageName, info.name, info.exported,
+                info.enabled && info.applicationInfo.enabled, permitted)) return@mapNotNull null
+        val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault("")
+        TargetApp(ComponentName(info.packageName, info.name), label.ifEmpty { info.packageName })
     }.distinctBy { it.component }.sortedBy { it.label }.toList()
 }
+
+// An explicit Intent alone bypasses category matching. Check the current filter
+// before opening a saved activity, especially after an update of the OEM launcher.
+internal fun Context.resolveShortcut(slot: CarShortcut, component: ComponentName): TargetApp? =
+    runCatching {
+        launchTargets(slot == CarShortcut.HOME, component.packageName)
+            .firstOrNull { it.component == component }
+    }.getOrNull()
+
+internal fun Context.mappedIntent(slot: CarShortcut, component: ComponentName): Intent {
+    requireNotNull(resolveShortcut(slot, component))
+    val category = if (slot == CarShortcut.HOME) Intent.CATEGORY_HOME else Intent.CATEGORY_LAUNCHER
+    return Intent(Intent.ACTION_MAIN).addCategory(category).setComponent(component)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+}
+
+internal fun TargetApp.matchesShortcut(query: String): Boolean =
+    label.contains(query, ignoreCase = true) || component.flattenToString().contains(query, ignoreCase = true)
 
 // Scale only the launcher. Keep controls legible on large low-density displays.
 internal fun LauncherArea.densityForWindow(dpi: Int): Int {
     if (width <= 0 || height <= 0 || dpi <= 0) return dpi
     val largePanel = minOf(width * 160 / 1740, height * 160 / 720)
-    val fit = minOf(width * 160 / 1000, height * 160 / 520)
+    // Keep enough logical height for a full layout on high-DPI 720p head units.
+    val fit = if (width >= 1120 && height >= 620) {
+        val columns = if (width >= 1420 && width >= height * 2) 1420 else 1120
+        minOf(width * 160 / columns, height * 160 / 620)
+    } else minOf(width * 160 / 1000, height * 160 / 520)
     return maxOf(dpi, largePanel).coerceAtMost(fit).coerceAtLeast(minOf(120, dpi))
 }

@@ -51,6 +51,7 @@ internal class SettingsCenter @JvmOverloads constructor(
     context: Context,
     private val accent: Int = context.getColor(android.R.color.holo_blue_light)
 ) : LinearLayout(context) {
+    private val narrow = CarPlatform.universal && resources.configuration.screenWidthDp < 1120
     private val nav = LinearLayout(context).apply { orientation = VERTICAL }
     private val content = LinearLayout(context).apply { orientation = VERTICAL }
     private val pages = mutableListOf<() -> View>()
@@ -63,8 +64,8 @@ internal class SettingsCenter @JvmOverloads constructor(
 
     init {
         setPadding(0, px(16), 0, 0)
-        addView(ScrollView(context).apply { addView(nav) }, LayoutParams(0, -1, 1f))
-        addView(content, LayoutParams(0, -1, 5.35f).apply { marginStart = px(26) })
+        addView(ScrollView(context).apply { addView(nav) }, LayoutParams(0, -1, if (narrow) 1.25f else 1f))
+        addView(content, LayoutParams(0, -1, 5.35f).apply { marginStart = px(if (narrow) 12 else 26) })
     }
 
     fun tab(viewId: Int, title: Int, icon: Int, page: () -> View) {
@@ -73,8 +74,8 @@ internal class SettingsCenter @JvmOverloads constructor(
         nav.addView(control(title) { select(index) }.apply {
             id = viewId
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(px(22), 0, px(8), 0)
-            compoundDrawablePadding = px(14)
+            setPadding(px(if (narrow) 8 else 22), 0, px(8), 0)
+            compoundDrawablePadding = px(if (narrow) 6 else 14)
             val drawable = context.getDrawable(icon)?.mutate()
             drawable?.setBounds(0, 0, px(26), px(26))
             setCompoundDrawables(drawable, null, null, null)
@@ -162,6 +163,14 @@ internal class SettingsList @JvmOverloads constructor(
         textSize = size
         gravity = Gravity.CENTER_VERTICAL
         setTextColor(Color.WHITE)
+    }
+
+    fun controlRow(control: View, value: TextView) {
+        row(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(control, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(value, px(90), -2)
+        }, 56)
     }
 
     fun note(title: Int) = row(label(context.getString(title), 18f).apply {

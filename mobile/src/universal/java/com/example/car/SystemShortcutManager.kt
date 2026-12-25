@@ -13,11 +13,21 @@ internal class SystemShortcutManager(
     }
 ) : SystemShortcutActions {
     private fun open(slot: CarShortcut, fallback: Intent?, label: Int = slot.label) {
-        runCatching {
-            val target = activity.mappedApp(slot)
-            if (target != null) activity.launchMapped(slot, target)
-            else intentStarter(requireNotNull(fallback))
-        }.onFailure { failureReporter(label) }
+        val target = activity.mappedApp(slot)
+        if (target != null) {
+            if (runCatching { intentStarter(activity.mappedIntent(slot, target)) }.isSuccess) return
+            // Never substitute a different map or player for an explicit choice.
+            if (slot != CarShortcut.HOME && slot != CarShortcut.SETTINGS) {
+                failureReporter(label)
+                return
+            }
+            LauncherToast.show(activity, R.string.platform_fallback)
+        }
+        runCatching { intentStarter(requireNotNull(fallback)) }
+            .recoverCatching {
+                if (slot != CarShortcut.HOME) throw it
+                intentStarter(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            }.onFailure { failureReporter(label) }
     }
 
     override fun openAmap() = open(CarShortcut.NAVIGATION,

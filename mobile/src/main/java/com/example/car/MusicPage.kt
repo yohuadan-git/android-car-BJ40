@@ -94,6 +94,7 @@ internal class MusicPage(
     private lateinit var title: TextView
     private lateinit var artist: TextView
     private var cachedIcon: Drawable? = null
+    private lateinit var sourceChevron: ImageView
     private lateinit var sourceIconView: ImageView
     private lateinit var source: TextView
     private lateinit var play: ImageButton
@@ -164,7 +165,16 @@ internal class MusicPage(
                 }
                 if (child.id == R.id.music_source) {
                     source.setTextSize(TypedValue.COMPLEX_UNIT_PX, 28f * unit)
-                    source.maxWidth = (slot.width - 90).coerceAtLeast(1)
+                    if (CarPlatform.universal) {
+                        sourceIconView.layoutParams.apply { width = px(40); height = px(40) }
+                        sourceChevron.layoutParams.apply { width = px(26); height = px(26) }
+                        (source.layoutParams as LinearLayout.LayoutParams).apply {
+                            marginStart = px(12)
+                            marginEnd = px(12)
+                        }
+                    }
+                    val reserved = if (CarPlatform.universal) px(90) else 90
+                    source.maxWidth = (slot.width - reserved).coerceAtLeast(1)
                     source.layoutParams.height = slot.height
                 }
             }
@@ -265,10 +275,11 @@ internal class MusicPage(
                 marginStart = 12
                 marginEnd = 12
             })
-            addView(ImageView(context).apply {
+            sourceChevron = ImageView(context).apply {
                 setImageResource(R.drawable.ic_source_chevron)
                 setColorFilter(ink)
-            }, 26, 26)
+            }
+            addView(sourceChevron, 26, 26)
             setOnClickListener { selectSource() }
         }
         controls.put(badge, 1200, 608, 400, 80)

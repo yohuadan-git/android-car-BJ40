@@ -22,6 +22,11 @@ internal fun Context.islandWindowContext(): Context {
 // WindowManager places x/y relative to its fitted frame. Only subtract the insets from
 // the usable size, never add the same offset to the window a second time.
 internal fun Context.islandArea(): LauncherArea {
+    val frame = islandFrame()
+    return dockClearance(frame).remaining(frame)
+}
+
+internal fun Context.islandFrame(): LauncherArea {
     if (CarPlatform.universal && Build.VERSION.SDK_INT >= 30) {
         val area = runCatching {
             val metrics = getSystemService(WindowManager::class.java).currentWindowMetrics

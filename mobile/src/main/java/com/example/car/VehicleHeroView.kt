@@ -17,6 +17,7 @@ internal class VehicleHeroView(
     private val target = RectF()
     private val layers = Path()
     private var photo = false
+    private var fillPhoto = false
     private var photoVersion = -1L
     private val lightX = floatArrayOf(0.71f, 0.72f, 0.18f, 0.96f, 0.12f)
     private var image: Bitmap? = null
@@ -41,7 +42,12 @@ internal class VehicleHeroView(
         val next = profile.effectiveOptions
         val view = next.values[Option.ANGLE] ?: if (profile.rear) 1 else 0
         val mode = if (profile.carMotion && next.motion) next[Option.LIGHT] else 0
-        val version = if (CarPlatform.universal) context.platformPrefs().getLong("photo", 0) else 0L
+        val version = context.vehiclePhotoVersion()
+        val fill = version > 0 && context.platformPrefs().getBoolean("photo_fill", false)
+        if (fillPhoto != fill) {
+            fillPhoto = fill
+            invalidate()
+        }
         val reload = version != photoVersion || view != requested || next[Option.COLOR] != options[Option.COLOR] ||
             next[Option.ENV] != options[Option.ENV]
         if (!reload && next == options && color == accent && mode == lamp) return
@@ -59,7 +65,7 @@ internal class VehicleHeroView(
         loader.execute {
             if (ticket != generation) return@execute
             val custom = if (version > 0) runCatching {
-                BitmapFactory.decodeFile(context.vehicleFile().path)
+                decodeVehiclePhoto(ImageDecoder.createSource(context.vehiclePhotoFile()))
             }.getOrNull() else null
             val bitmap = custom ?: vehicleArtwork(context, view)
             if (ticket != generation) return@execute
@@ -69,7 +75,16 @@ internal class VehicleHeroView(
             ) else null
             post {
                 if (ticket != generation) return@post
+                if (version > 0 && custom == null && context.vehiclePhotoVersion() == version) {
+                    VehiclePhotos.display(context, false)
+                    photoVersion = 0
+                    LauncherToast.show(context, R.string.vehicle_unavailable)
+                }
                 photo = custom != null
+                if (CarPlatform.universal && isClickable) {
+                    contentDescription = if (photo) context.getString(R.string.platform_remove)
+                    else context.getString(R.string.vehicle_switch, resources.getStringArray(R.array.garage_angles)[view])
+                }
                 image = bitmap
                 desert = backdrop
                 angle = view
@@ -167,14 +182,21 @@ internal class VehicleHeroView(
     override fun onDraw(canvas: Canvas) {
         val car = image ?: return
         landscape(canvas, width.toFloat(), height.toFloat())
-        val scale = minOf(width * 0.94f / car.width, height * 0.90f / car.height)
+        val scale = when {
+            photo && fillPhoto -> maxOf(width.toFloat() / car.width, height.toFloat() / car.height)
+            photo -> minOf(width.toFloat() / car.width, height.toFloat() / car.height)
+            else -> minOf(width * 0.94f / car.width, height * 0.90f / car.height)
+        }
         val dx = (width - car.width * scale) / 2
         val dy = (height - car.height * scale) / 2
         target.set(dx, dy, width - dx, height - dy)
-        paint.color = 0x66000000
-        canvas.drawOval(dx, target.bottom - 29f, target.right, target.bottom + 4f, paint)
+        if (!photo) {
+            paint.color = 0x66000000
+            canvas.drawOval(dx, target.bottom - 29f, target.right, target.bottom + 4f, paint)
+        }
         paint.color = Color.WHITE
         canvas.drawBitmap(car, null, target, paint)
+        if (photo) return
         if (options.plate.isNotBlank()) {
             val cx = if (angle == 0) dx + target.width() * 0.83f else target.centerX()
             val cy = if (angle == 2 || angle == 4) dy + target.height() * 0.72f else target.bottom - 10f
@@ -187,12 +209,12 @@ internal class VehicleHeroView(
             canvas.drawText(options.plate, cx, cy + paint.textSize * 0.35f, paint)
         }
         val elapsed = SystemClock.uptimeMillis() - started
-        if (photo || lamp == 0 || lamp == 1 && elapsed >= 1500 || target.width() <= 0) return
+        if (lamp == 0 || lamp == 1 && elapsed >= 1500 || target.width() <= 0) return
         val x = dx + target.width() * if (CarPlatform.universal) 0.89f else lightX[angle]
         val y = dy + target.height() * if (CarPlatform.universal) 0.51f else 0.45f
         val radius = target.width() * 0.13f
         if (glow == null) {
-            glow = RadialGradient(x, y, radius, if (angle == 1 || angle == 4) 0xffff4826.toInt() else accent,
+            glow = RadialGradient(x, y, radius, if (!CarPlatform.universal && (angle == 1 || angle == 4)) 0xffff4826.toInt() else accent,
                 Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
         paint.shader = glow

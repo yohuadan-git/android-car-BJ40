@@ -37,7 +37,16 @@ internal class IslandWindow(
     private var albumColor: Int? = null
     private var lastArt: Bitmap? = null
     private var playing = false
-    private var area = context.islandArea()
+    private var frame = context.islandFrame()
+    private var dockClearance = context.dockClearance(frame)
+    private var area = dockClearance.remaining(frame)
+
+    private fun updateFrame(next: LauncherArea) {
+        frame = next
+        dockClearance = context.dockClearance(frame)
+        area = dockClearance.remaining(frame)
+    }
+
     private val root: FrameLayout = object : FrameLayout(context) {
         override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
             super.onConfigurationChanged(newConfig)
@@ -59,7 +68,7 @@ internal class IslandWindow(
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
-        gravity = Gravity.TOP or Gravity.START
+        gravity = Gravity.TOP or (if (CarPlatform.universal) Gravity.LEFT else Gravity.START)
         if (style.passthrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         fitIsland(context, style.passthrough)
         title = context.getString(R.string.island_title)
@@ -127,9 +136,9 @@ internal class IslandWindow(
 
     private val reflow = Runnable {
         if (visible) {
-            val nextArea = context.islandArea()
-            if (nextArea != area) {
-                area = nextArea
+            val nextFrame = context.islandFrame()
+            if (nextFrame != frame) {
+                updateFrame(nextFrame)
                 position()
                 runCatching { wm.updateViewLayout(root, params) }.onFailure { hide() }
             }
@@ -213,8 +222,8 @@ internal class IslandWindow(
                 large.getChildAt(i).translationX = (layout.width - 632) / 2f
             }
         }
-        params.x = bounds.left
-        params.y = bounds.top
+        params.x = bounds.left + dockClearance.left
+        params.y = bounds.top + dockClearance.top
         params.width = bounds.width
         params.height = bounds.height
     }
@@ -239,7 +248,8 @@ internal class IslandWindow(
             override fun onDown(e: MotionEvent): Boolean {
                 downX = e.rawX
                 downY = e.rawY
-                initial = style.copy(x = params.x, y = params.y, width = params.width)
+                initial = style.copy(x = params.x - dockClearance.left,
+                    y = params.y - dockClearance.top, width = params.width)
                 edge = when {
                     e.x < 65 -> -1
                     e.x > params.width - 65 -> 1
@@ -306,7 +316,7 @@ internal class IslandWindow(
         expanded = open
         small.visibility = if (open) View.GONE else View.VISIBLE
         large.visibility = if (open) View.VISIBLE else View.GONE
-        area = context.islandArea()
+        updateFrame(context.islandFrame())
         position()
         if (visible) wm.updateViewLayout(root, params) else wm.addView(root, params)
         visible = true

@@ -59,13 +59,16 @@ internal fun Context.launcherArea(): LauncherArea {
     }.getOrDefault(fallback)
 }
 
-internal fun View.fitLauncherInsets() {
-    if (!CarPlatform.universal || Build.VERSION.SDK_INT < 35) return
+internal fun View.fitLauncherInsets(dock: DockClearance) {
+    if (!CarPlatform.universal) return
+    setPadding(dock.left, dock.top, dock.right, dock.bottom)
+    if (Build.VERSION.SDK_INT < 35) return
     setOnApplyWindowInsetsListener { view, insets ->
         val bars = insets.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val keyboard = insets.getInsets(WindowInsets.Type.ime())
-        view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+        view.setPadding(bars.left + dock.left, bars.top + dock.top, bars.right + dock.right,
+            maxOf(bars.bottom + dock.bottom, keyboard.bottom))
         insets
     }
 }

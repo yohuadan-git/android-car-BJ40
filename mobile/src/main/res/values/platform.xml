@@ -11,7 +11,7 @@
     <string name="platform_phone">手机互联</string>
     <string name="platform_default">恢复默认</string>
     <string name="platform_none">未配置</string>
-    <string name="platform_missing">应用已移除，请重新选择</string>
+    <string name="platform_missing">入口不可用，请重新选择</string>
     <string name="platform_boot">开机尝试启动桌面</string>
     <string name="platform_guide">首次使用与兼容性</string>
     <string name="platform_setup">设置车机</string>
@@ -24,7 +24,7 @@
     <string name="platform_photo">选择车辆照片</string>
     <string name="platform_remove">恢复内置车模</string>
     <string name="platform_photo_ok">已更新车辆照片，点按车模可恢复内置展示</string>
-    <string name="platform_mappings">应用映射仅保存在本机，不会随配置迁移。</string>
+    <string name="platform_mappings">长按桌面快捷按钮可更换应用。应用映射只保存在本机，隐藏应用不影响已保存的快捷入口。</string>
     <string name="platform_layout">屏幕布局</string>
     <string name="platform_auto">自动</string>
     <string name="platform_compact">紧凑</string>
@@ -39,4 +39,37 @@
     <string name="platform_hidden_hint">勾选后从应用列表和常用应用隐藏，取消勾选即可恢复。系统设置始终保留。</string>
     <string name="center_finished_setup">了解，返回桌面设置</string>
     <string name="platform_choose_nav">未发现高德车机版，点按选择其他导航应用</string>
+    <string name="dock_clearance">原厂栏避让</string>
+    <string name="dock_horizontal">左右留白</string>
+    <string name="dock_vertical">上下留白</string>
+    <string name="dock_pixels">%1$d px</string>
+    <string-array name="dock_sides"><item>左侧</item><item>右侧</item></string-array>
+    <string-array name="dock_edges"><item>顶部</item><item>底部</item></string-array>
+    <string name="dock_hint">仅在原厂栏遮挡内容时调整。数值为额外留出的像素，设为 0 即关闭。保存后桌面、设置和音乐岛一起调整。</string>
+    <item name="desktop_cover" type="id" />
+    <item name="vehicle_fill" type="id" />
+    <string name="vehicle_fill">居中裁剪，铺满车模区域</string>
+    <string name="vehicle_delete">删除车辆照片</string>
+    <string name="vehicle_delete_hint">仅删除轻行保存的照片副本，原图不受影响。</string>
+    <string name="vehicle_resume">重新显示已存照片</string>
+    <string name="vehicle_active">正在显示照片</string>
+    <string name="vehicle_kept">照片已保留</string>
+    <string name="vehicle_builtin">内置车模</string>
+    <string name="vehicle_failed">无法读取车辆照片，请换一张完整图片</string>
+    <string name="vehicle_no_picker">未找到可用的图片选择器</string>
+    <string name="vehicle_unavailable">车辆照片不可用，已恢复内置车模</string>
+    <item name="platform_search" type="id" />
+    <item name="platform_targets" type="id" />
+    <item name="platform_test" type="id" />
+    <string name="platform_search">搜索应用名、包名或入口</string>
+    <string name="platform_test">试开当前应用</string>
+    <string name="platform_fallback">原入口不可用，尝试打开系统设置</string>
+    <string name="platform_no_match">没有匹配的应用</string>
+    <string name="platform_select_hint">点选即保存，长按可试开，不改变当前选择</string>
+    <string name="platform_home_hint">只列出其他主屏，长按试开不会更改默认桌面</string>
+    <string name="platform_missing_nav">导航入口不可用，点按重新选择</string>
+    <string name="platform_repair">原入口暂不可用，可重新选择或等待原应用恢复</string>
+    <item name="platform_picker_view" type="id" />
+    <string name="platform_system_default">系统默认</string>
+    <string name="vehicle_switch">%1$s，点按切换车身类型</string>
 </resources>

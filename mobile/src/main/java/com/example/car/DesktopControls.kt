@@ -140,9 +140,9 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
                     plate = plate.text.toString().trim(),
                     customName = if (options.autoName) options.customName else name.text.toString().trim()
                 )
-                preview(options)
             }
             persist(options)
+            if (garage) preview(options)
         }
         val choices = if (garage) Option.entries.take(4) else Option.entries.drop(6)
             .filterNot { it == Option.PROGRESS_WAVE || it == Option.IMMERSIVE_WAVE }
@@ -202,6 +202,7 @@ internal class DesktopControls(context: Context, private val accent: Int) : Scro
         val footer = row()
         val photo = button(R.string.choose_music_photo, choosePhoto)
         if (!garage) footer.item(photo)
+        else if (CarPlatform.universal) footer.item(button(R.string.platform_photo, choosePhoto))
         footer.item(button(R.string.desktop_save, done).apply { style(this, true) })
 
         if (tabs == null) return

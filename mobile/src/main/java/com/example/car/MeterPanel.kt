@@ -336,8 +336,8 @@ internal class MeterPanel(
                 (sample.guideAt?.let { "\n" + context.getString(R.string.meter_age, (sample.elapsed - it) / 1000) } ?: "")
         }
         audio.text = context.getString(R.string.diag_audio_status, detection(reading.bluetoothOutput),
-            detection(reading.active), reading.outputs?.joinToString()?.ifBlank { empty } ?: unknown) +
-            "\n" + context.getString(R.string.diag_count, results.count { it.count > 0 })
+            detection(reading.active), reading.outputs?.joinToString()?.ifBlank { empty } ?: unknown,
+            results.count { it.count > 0 })
         overview.visibility = if (page == Page.OVERVIEW) VISIBLE else GONE
         scroll.visibility = if (page == Page.SESSIONS || page == Page.INVENTORY) VISIBLE else GONE
         markScroll.visibility = if (page == Page.MARKS) VISIBLE else GONE

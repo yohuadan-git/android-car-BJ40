@@ -469,7 +469,7 @@ internal class MusicPage(
     private var queueDialog: android.app.Dialog? = null
     private var actions = 0L
     private fun supports(action: Long) = (actions and action) != 0L
-    private val favorites by lazy { context.getSharedPreferences("music_favorites", Context.MODE_PRIVATE) }
+    private val favorites by lazy { context.launcherPreferences("music_favorites") }
 
     private fun ratingType(): Int {
         if (!supports(PlaybackState.ACTION_SET_RATING)) return Rating.RATING_NONE

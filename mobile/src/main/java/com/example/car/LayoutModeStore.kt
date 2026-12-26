@@ -13,7 +13,7 @@ internal fun resolveLayoutMode(
 ): LayoutMode = if (musicEnabled) requestedMode else LayoutMode.CLASSIC
 
 internal class LayoutModeStore(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.launcherPreferences(PREFERENCES_NAME)
 
     fun load(): LayoutMode = parseLayoutMode(preferences.getString(LAYOUT_MODE_KEY, null))
 

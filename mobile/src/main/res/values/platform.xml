@@ -61,7 +61,6 @@
     <item name="platform_test" type="id" />
     <string name="platform_search">搜索应用名、包名或入口</string>
     <string name="platform_test">试开当前应用</string>
-    <string name="platform_fallback">原入口不可用，尝试打开系统设置</string>
     <string name="platform_no_match">没有匹配的应用</string>
     <string name="platform_select_hint">点选即保存，长按可试开，不改变当前选择</string>
     <string name="platform_home_hint">只列出其他主屏，长按试开不会更改默认桌面</string>

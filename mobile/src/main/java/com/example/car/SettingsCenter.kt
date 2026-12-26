@@ -1,5 +1,6 @@
 package com.yohuadan.bj40launcher
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -66,6 +67,46 @@ internal class SettingsCenter @JvmOverloads constructor(
         setPadding(0, px(16), 0, 0)
         addView(ScrollView(context).apply { addView(nav) }, LayoutParams(0, -1, if (narrow) 1.25f else 1f))
         addView(content, LayoutParams(0, -1, 5.35f).apply { marginStart = px(if (narrow) 12 else 26) })
+    }
+
+    // Recents and some OEM popups keep the Activity resumed. Observe changes
+    // only while settings are attached, and recheck on focus for older firmware.
+    private val accessHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshAccess = Runnable {
+        if (isAttachedToWindow) refreshPermissions?.invoke()
+    }
+    private val accessChanged = AppOpsManager.OnOpChangedListener { _, pkg ->
+        if (pkg == context.packageName) {
+            accessHandler.removeCallbacks(refreshAccess)
+            accessHandler.post(refreshAccess)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!CarPlatform.universal) return
+        val ops = context.getSystemService(AppOpsManager::class.java) ?: return
+        for (op in listOf(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, AppOpsManager.OPSTR_GET_USAGE_STATS,
+                AppOpsManager.OPSTR_RECORD_AUDIO)) {
+            runCatching { ops.startWatchingMode(op, context.packageName, accessChanged) }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (CarPlatform.universal && hasWindowFocus && detailTitle in
+            listOf(R.string.center_permissions, R.string.platform_guide)) {
+            accessHandler.removeCallbacks(refreshAccess)
+            accessHandler.post(refreshAccess)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (CarPlatform.universal) runCatching {
+            context.getSystemService(AppOpsManager::class.java)?.stopWatchingMode(accessChanged)
+        }
+        accessHandler.removeCallbacks(refreshAccess)
+        super.onDetachedFromWindow()
     }
 
     fun tab(viewId: Int, title: Int, icon: Int, page: () -> View) {

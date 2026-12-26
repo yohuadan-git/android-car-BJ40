@@ -35,7 +35,7 @@ internal data class DesktopProfile(
     }
 
     fun save(context: Context) {
-        context.getSharedPreferences("desktop", Context.MODE_PRIVATE).edit()
+        context.launcherPreferences("desktop").edit()
             .putString("profile", json().toString()).apply()
     }
 
@@ -56,7 +56,7 @@ internal data class DesktopProfile(
         fun defaults() = DesktopProfile(options = MusicEffects.LIGHT.applyTo(CabinOptions()))
 
         fun load(context: Context): DesktopProfile {
-            val raw = context.getSharedPreferences("desktop", Context.MODE_PRIVATE)
+            val raw = context.launcherPreferences("desktop")
                 .getString("profile", null) ?: return defaults()
             return runCatching { parse(JSONObject(raw)) }.getOrDefault(DesktopProfile())
         }
@@ -111,11 +111,11 @@ internal data class DesktopBackup(
         profile.save(context)
         island?.restore(context)
         navigation?.let {
-            context.getSharedPreferences("navigation", Context.MODE_PRIVATE).edit().putBoolean("listen", it).apply()
+            context.launcherPreferences("navigation").edit().putBoolean("listen", it).apply()
         }
         MusicAppStore(context).follow = follow
         FavoritesStore(context).save(favorites)
-        val prefs = context.getSharedPreferences("launcher_preferences", Context.MODE_PRIVATE)
+        val prefs = context.launcherPreferences("launcher_preferences")
         prefs.edit().putString("selected_music_package", musicPackage.ifBlank { null }).apply()
         val backgrounds = WallpaperStore(context)
         // An imported file never grants access to another document or supplies a URI.
@@ -133,7 +133,7 @@ internal data class DesktopBackup(
         fun capture(context: Context): DesktopBackup {
             val music = MusicThemeStore(context)
             val wallpaper = WallpaperStore(context)
-            val prefs = context.getSharedPreferences("launcher_preferences", Context.MODE_PRIVATE)
+            val prefs = context.launcherPreferences("launcher_preferences")
             return DesktopBackup(
                 DesktopProfile.load(context),
                 prefs.getString("pinned_apps", null)?.split('|')?.filter(String::isNotBlank).orEmpty(),
@@ -141,7 +141,7 @@ internal data class DesktopBackup(
                 wallpaper.loadSelection(), wallpaper.loadAudioTrackStyle(),
                 music.theme, music.motion, music.autoHide, LayoutModeStore(context).load(), MusicAppStore(context).follow,
                 IslandBackup.capture(context),
-                context.getSharedPreferences("navigation", Context.MODE_PRIVATE).getBoolean("listen", true)
+                context.launcherPreferences("navigation").getBoolean("listen", true)
             )
         }
 

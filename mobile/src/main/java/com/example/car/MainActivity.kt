@@ -100,7 +100,7 @@ class MainActivity : Activity() {
     private lateinit var routeTitle: TextView
     private lateinit var routeHint: TextView
     private var lastGuide: AmapGuide? = null
-    private val navPrefs by lazy { getSharedPreferences("navigation", MODE_PRIVATE) }
+    private val navPrefs by lazy { launcherPreferences("navigation") }
     private lateinit var navigationButton: Button
     private lateinit var navigationLabel: TextView
     private val secondaryActions = mutableListOf<Button>()
@@ -120,6 +120,7 @@ class MainActivity : Activity() {
     private var photoColor = COLOR_ACCENT
     private var accent = COLOR_ACCENT
     private lateinit var appRepository: LauncherAppRepository
+    private val appIcons by lazy { LauncherIcons(appLoader, mainExecutor) }
     private lateinit var favoritesStore: FavoritesStore
     private lateinit var shortcutManager: SystemShortcutActions
     private lateinit var layoutModeStore: LayoutModeStore
@@ -144,6 +145,16 @@ class MainActivity : Activity() {
 
     private var activeMediaController: MediaController? = null
     private var mediaSessionListenerRegistered = false
+    private var startGeneration = 0
+    private var mediaReady = false
+    private val reconnect = MediaReconnect()
+    private val retryMedia = Runnable { connectToMediaSession() }
+    private val mediaConnectionChanged: () -> Unit = {
+        if (activityStarted && mediaReady) {
+            center?.refreshPermissions?.invoke()
+            connectToMediaSession()
+        }
+    }
     private var activityStarted = false
     private var mediaPlaying = false
     private var mediaDurationMs = 0L
@@ -323,25 +334,28 @@ class MainActivity : Activity() {
         ensureMediaProgressTicker()
         registerPackageReceiver()
         MediaNotificationListener.addObserver(notificationLyricsObserver)
+        if (CarPlatform.universal) MediaNotificationListener.addConnectionObserver(mediaConnectionChanged)
         if (currentLayoutMode == LayoutMode.MUSIC && musicPage == null) {
             ensureMusicPage()
             musicPage?.visibility = View.VISIBLE
         }
         musicPage?.setActive(currentLayoutMode == LayoutMode.MUSIC)
+        val generation = ++startGeneration
         foreground.postOnAnimation {
             foreground.post {
-                if (activityStarted && !isDestroyed) {
+                if (activityStarted && generation == startGeneration && !isDestroyed && !isFinishing) {
                     configureStatus()
                     refreshMappedApps()
-                    appLoader.execute {
+                    if (!CarPlatform.universal) appLoader.execute {
                         val detected = readVehicleName(applicationContext)
                         mainHandler.post {
-                            if (!isDestroyed && !isFinishing) {
+                            if (activityStarted && generation == startGeneration && !isDestroyed && !isFinishing) {
                                 detectedName = detected
                                 updateVehicleTitle()
                             }
                         }
                     }
+                    mediaReady = true
                     connectToMediaSession()
                     loadInstalledApps()
                     loadWallpaperAsync()
@@ -352,6 +366,10 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         activityStarted = false
+        mediaReady = false
+        mainHandler.removeCallbacks(retryMedia)
+        reconnect.reset()
+        if (CarPlatform.universal) MediaNotificationListener.removeConnectionObserver(mediaConnectionChanged)
         navigation.foreground(false)
         meterPanel?.foreground(false)
         status.monitor(false)
@@ -392,7 +410,11 @@ class MainActivity : Activity() {
         }
         if (!activityStarted) {
             wallpaperLoadVersion++
-            mediaPanels.forEach { it.musicAppIcon?.setImageDrawable(null) }
+            mediaPanels.forEach {
+                it.musicAppIcon?.tag = null
+                it.musicAppIcon?.setImageDrawable(null)
+            }
+            appIcons.clear()
             installedApps = emptyList()
             appsDirty = true
             favoritesGrid.removeAllViews()
@@ -413,6 +435,8 @@ class MainActivity : Activity() {
             packageReceiverRegistered = false
         }
         pendingVehiclePhoto?.let(VehiclePhotos::cancel)
+        musicPage?.release()
+        appIcons.clear()
         appLoader.shutdownNow()
         super.onDestroy()
     }
@@ -856,6 +880,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         center?.refreshPermissions?.invoke()
+        if (CarPlatform.universal && mediaReady) connectToMediaSession()
     }
 
     private fun saveProfile(next: DesktopProfile, refreshMusic: Boolean = false) {
@@ -2530,6 +2555,31 @@ class MainActivity : Activity() {
         renderMediaContent(panel)
     }
 
+    private fun bindAppIcon(view: ImageView, app: LaunchableApp) {
+        if (view.tag === app) return
+        view.tag = app
+        if (appIcons[app] == null) view.setImageResource(R.drawable.ic_apps)
+        appIcons.request(app, view) { icon ->
+            if (view.tag === app && !isDestroyed) {
+                view.setImageDrawable(icon?.constantState?.newDrawable(resources) ?: icon
+                    ?: packageManager.defaultActivityIcon)
+            }
+        }
+    }
+
+    private fun musicSourceIcon(app: LaunchableApp?): Drawable? {
+        if (app == null) return null
+        val page = musicPage ?: return null
+        val cached = appIcons[app]
+        if (cached == null) appIcons.request(app, page) { icon ->
+            if (icon != null && activityStarted && currentLayoutMode == LayoutMode.MUSIC &&
+                musicPage === page && app.component.packageName == currentPlayer() && app in installedApps) {
+                updateMediaUi()
+            }
+        }
+        return cached
+    }
+
     private fun updateMusicAppBadge(panel: MediaPanelViews, selectedPackage: String?) {
         val iconView = panel.musicAppIcon ?: return
         val authorizationLabel = panel.authorizationLabel ?: return
@@ -2537,6 +2587,7 @@ class MainActivity : Activity() {
             it.component.packageName == selectedPackage
         }
         if (selectedApp == null) {
+            iconView.tag = null
             iconView.setImageDrawable(null)
             iconView.visibility = View.GONE
             authorizationLabel.visibility = View.VISIBLE
@@ -2545,7 +2596,7 @@ class MainActivity : Activity() {
             panel.audioTrack?.visibility = View.GONE
             panel.audioTrack?.clearWaveform()
         } else {
-            iconView.setImageDrawable(selectedApp.icon)
+            bindAppIcon(iconView, selectedApp)
             iconView.visibility = View.VISIBLE
             authorizationLabel.visibility = View.GONE
             panel.audioPulse?.visibility = View.VISIBLE
@@ -3213,8 +3264,10 @@ class MainActivity : Activity() {
 
     private fun connectToMediaSession() {
         if (!activityStarted) return
-        MediaNotificationListener.setObservedPackage(currentPlayer())
+        mainHandler.removeCallbacks(retryMedia)
         if (!hasNotificationAccess()) {
+            reconnect.reset()
+            MediaNotificationListener.setObservedPackage(null)
             disconnectMediaSession()
             updateMediaUi()
             return
@@ -3230,14 +3283,18 @@ class MainActivity : Activity() {
                 mediaSessionListenerRegistered = true
             }
             connectToMediaController(mediaSessionManager.getActiveSessions(listenerComponent))
+            reconnect.reset()
         }.onFailure {
             disconnectMediaSession()
             updateMediaUi()
+            if (CarPlatform.universal && hasNotificationAccess()) {
+                reconnect.nextDelay()?.let { mainHandler.postDelayed(retryMedia, it) }
+            }
         }
     }
 
     private fun connectToMediaController(controllers: List<MediaController>) {
-        if (!activityStarted) return
+        if (!activityStarted || !mediaSessionListenerRegistered) return
         sessionList.forEach { it.unregisterCallback(sessionWatcher) }
         sessionList = controllers
         if (musicAppStore.follow) {
@@ -3271,7 +3328,7 @@ class MainActivity : Activity() {
         activeMediaController?.unregisterCallback(mediaControllerCallback)
         activeMediaController = null
         if (mediaSessionListenerRegistered) {
-            mediaSessionManager.removeOnActiveSessionsChangedListener(activeSessionsListener)
+            runCatching { mediaSessionManager.removeOnActiveSessionsChangedListener(activeSessionsListener) }
             mediaSessionListenerRegistered = false
         }
     }
@@ -3346,7 +3403,7 @@ class MainActivity : Activity() {
                 source?.label ?: selectedPackage, title.toString(), artist.toString(),
                 artwork, lyrics, isPlaying, true,
                 metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
-                playbackState?.activeQueueItemId, source?.takeIf { it.hasAppIcon }?.icon
+                playbackState?.activeQueueItemId, musicSourceIcon(source)
             )
         }
         refreshPlayback()
@@ -3383,7 +3440,7 @@ class MainActivity : Activity() {
             val source = installedApps.firstOrNull { it.component.packageName == selected }
             musicPage?.bind(
                 source?.label ?: getString(R.string.select_music_app), title, artist, null,
-                LyricsContent(lyrics), false, false, sourceIcon = source?.takeIf { it.hasAppIcon }?.icon
+                LyricsContent(lyrics), false, false, sourceIcon = musicSourceIcon(source)
             )
         }
         refreshPlayback()
@@ -3537,12 +3594,17 @@ class MainActivity : Activity() {
         packageReceiverRegistered = true
     }
 
+    private var appearanceHour = -1
+
     private fun updateClock() {
         val now = Date()
         clockView.text = SimpleDateFormat("HH:mm", Locale.CHINA).format(now)
         dateView.text = SimpleDateFormat("M月d日 EEEE", Locale.CHINA).format(now)
         artDate?.text = dateView.text
-        updateAppearance()
+        // Theme and greeting depend on the hour. Other preference edits update immediately.
+        if (appearanceHour != java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+            updateAppearance()
+        }
     }
 
     private fun updateVehicleTitle() {
@@ -3553,6 +3615,7 @@ class MainActivity : Activity() {
     private fun updateAppearance() {
         updateVehicleTitle()
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        appearanceHour = hour
         val dark = profile.night(hour)
         musicPage?.configure(profile.effectiveOptions, dark)
         val greeting = when (hour) {
@@ -3722,7 +3785,7 @@ class MainActivity : Activity() {
         }
 
         fun bind(app: LaunchableApp, selectionState: Boolean? = null) {
-            iconView.setImageDrawable(app.icon)
+            bindAppIcon(iconView, app)
             labelView.text = when (selectionState) {
                 true -> "✓ ${app.label}"
                 false -> "○ ${app.label}"

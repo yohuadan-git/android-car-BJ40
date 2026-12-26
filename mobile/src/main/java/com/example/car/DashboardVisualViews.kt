@@ -698,22 +698,30 @@ internal class RoutePreviewView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val route = Path()
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
+    private var gradient: LinearGradient? = null
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         val w = width.toFloat()
         val h = height.toFloat()
         route.reset()
         route.moveTo(w * 0.18f, h * 0.74f)
         route.cubicTo(w * 0.22f, h * 0.42f, w * 0.48f, h * 0.68f, w * 0.53f, h * 0.39f)
         route.cubicTo(w * 0.58f, h * 0.18f, w * 0.77f, h * 0.42f, w * 0.82f, h * 0.2f)
+        gradient = LinearGradient(0f, h, w, 0f,
+            Color.rgb(49, 232, 182), Color.rgb(48, 178, 239), Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = min(w, h) * 0.035f
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = Color.argb(100, 10, 25, 33)
         canvas.drawPath(route, paint)
         paint.strokeWidth = min(w, h) * 0.018f
-        paint.shader = LinearGradient(0f, h, w, 0f,
-            Color.rgb(49, 232, 182), Color.rgb(48, 178, 239), Shader.TileMode.CLAMP)
+        paint.shader = gradient
         canvas.drawPath(route, paint)
         paint.shader = null
         paint.style = Paint.Style.FILL

@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.Settings
 
 /** The notification listener owns this controller only while the launcher is off screen. */
 internal class MusicIsland(
@@ -65,6 +64,8 @@ internal class MusicIsland(
     }
     private val pauseTimeout = Runnable { hide() }
     private val tick = Runnable { render() }
+    private val reconnect = MediaReconnect()
+    private val retry = Runnable { resumeWatching() }
     private val refresh = Runnable { if (watching) choose() }
     private val notification: () -> Unit = { scheduleRefresh() }
     private val sessions = MediaSessionManager.OnActiveSessionsChangedListener {
@@ -82,6 +83,7 @@ internal class MusicIsland(
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 resetInteraction()
+                reconnect.reset()
                 suspendWatching()
             } else if (intent.action == Intent.ACTION_TIME_TICK || intent.action == Intent.ACTION_TIME_CHANGED ||
                 intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
@@ -91,7 +93,7 @@ internal class MusicIsland(
     }
 
     fun start() {
-        if (!Settings.canDrawOverlays(service)) return
+        if (service.overlayGrant() != true) return
         running = true
         service.registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -109,12 +111,19 @@ internal class MusicIsland(
     private fun resumeWatching() {
         if (!running || watching || !service.getSystemService(PowerManager::class.java).isInteractive ||
             service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        handler.removeCallbacks(retry)
         watching = true
         MediaNotificationListener.addObserver(notification)
         runCatching {
             manager.addOnActiveSessionsChangedListener(sessions, component, handler)
             watch(manager.getActiveSessions(component))
-        }.onFailure { suspendWatching() }
+            reconnect.reset()
+        }.onFailure {
+            suspendWatching()
+            if (CarPlatform.universal && running && service.notificationGrant() == true) {
+                reconnect.nextDelay()?.let { handler.postDelayed(retry, it) }
+            }
+        }
     }
 
     private fun watch(list: List<MediaController>) {
@@ -196,7 +205,7 @@ internal class MusicIsland(
     }
 
     private fun show(open: Boolean) {
-        if (!watching || !visibility.allowed || !Settings.canDrawOverlays(service)) return hide()
+        if (!watching || !visibility.allowed || service.overlayGrant() != true) return hide()
         runCatching { window.show(open) }.onFailure {
             hide()
             LauncherToast.show(service, R.string.island_blocked)

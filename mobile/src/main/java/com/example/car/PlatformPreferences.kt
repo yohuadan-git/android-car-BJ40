@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import java.io.File
 
-internal fun Context.platformPrefs() = getSharedPreferences("platform", Context.MODE_PRIVATE)
+internal fun Context.platformPrefs() = launcherPreferences("platform")
 internal fun Context.vehicleFile() = File(filesDir, "vehicle-photo.jpg")
 
 internal enum class CarShortcut(val label: Int, val icon: Int) {

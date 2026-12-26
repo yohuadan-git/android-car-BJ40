@@ -2,7 +2,6 @@ package com.yohuadan.bj40launcher
 
 import android.app.AppOpsManager
 import android.app.Notification
-import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.CopyOnWriteArraySet
@@ -36,7 +35,7 @@ class MediaNotificationListener : NotificationListenerService() {
     private fun updateIsland() {
         val enabled = !launcherOnScreen && IslandSettings(this).enabled
         monitorOverlay(enabled)
-        if (!enabled || (CarPlatform.universal && !Settings.canDrawOverlays(this))) {
+        if (!enabled || (CarPlatform.universal && overlayGrant() != true)) {
             island?.stop()
             island = null
         } else if (island == null) {
@@ -47,6 +46,7 @@ class MediaNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeInstance = this
+        connectionObservers.forEach { it() }
         updateIsland()
         refreshSelectedNotification()
     }
@@ -55,9 +55,7 @@ class MediaNotificationListener : NotificationListenerService() {
         monitorOverlay(false)
         island?.stop()
         island = null
-        if (activeInstance === this) activeInstance = null
-        notificationSnapshot = null
-        notifyObservers()
+        clearConnection()
         super.onListenerDisconnected()
     }
 
@@ -120,8 +118,16 @@ class MediaNotificationListener : NotificationListenerService() {
         monitorOverlay(false)
         island?.stop()
         island = null
-        if (activeInstance === this) activeInstance = null
+        clearConnection()
         super.onDestroy()
+    }
+
+    private fun clearConnection() {
+        if (activeInstance !== this) return
+        activeInstance = null
+        notificationSnapshot = null
+        connectionObservers.forEach { it() }
+        notifyObservers()
     }
 
     companion object {
@@ -147,6 +153,15 @@ class MediaNotificationListener : NotificationListenerService() {
         private var activeInstance: MediaNotificationListener? = null
 
         private val observers = CopyOnWriteArraySet<() -> Unit>()
+        private val connectionObservers = CopyOnWriteArraySet<() -> Unit>()
+
+        internal fun addConnectionObserver(observer: () -> Unit) {
+            connectionObservers.add(observer)
+        }
+
+        internal fun removeConnectionObserver(observer: () -> Unit) {
+            connectionObservers.remove(observer)
+        }
 
         internal fun setObservedPackage(packageName: String?) {
             if (observedPackage == packageName) return

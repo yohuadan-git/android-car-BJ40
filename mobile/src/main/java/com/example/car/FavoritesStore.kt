@@ -3,7 +3,7 @@ package com.yohuadan.bj40launcher
 import android.content.Context
 
 internal class FavoritesStore(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.launcherPreferences(PREFERENCES_NAME)
 
     @Volatile
     private var components: List<String> = emptyList()

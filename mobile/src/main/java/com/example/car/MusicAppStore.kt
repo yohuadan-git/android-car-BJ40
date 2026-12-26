@@ -4,7 +4,7 @@ import android.content.Context
 
 /** 保存用户明确选择的本地音乐应用，避免误连到收音机 MediaSession。 */
 internal class MusicAppStore(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.launcherPreferences(PREFERENCES_NAME)
 
     var follow: Boolean
         get() = preferences.getBoolean("follow_music", false)

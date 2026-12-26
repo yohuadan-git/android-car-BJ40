@@ -51,7 +51,7 @@ internal fun calculateWallpaperDecodeSize(
 }
 
 internal class WallpaperStore(context: Context) {
-    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.launcherPreferences(PREFERENCES_NAME)
 
     fun load(): Uri? = preferences.getString(WALLPAPER_URI_KEY, null)
         ?.let(Uri::parse)

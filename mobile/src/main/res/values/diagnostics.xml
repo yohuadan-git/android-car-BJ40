@@ -19,7 +19,7 @@
     <string name="diag_retained">保留记录 · 当前用户未安装</string>
     <string name="diag_denied">权限受限</string>
     <string name="diag_audio">音频检测</string>
-    <string name="diag_audio_status">蓝牙输出　%1$s\n手机连接　无法确认\n系统媒体播放　%2$s\n输出类型　%3$s</string>
+    <string name="diag_audio_status">蓝牙输出　%1$s\n手机连接　无法确认\n系统媒体播放　%2$s\n输出类型　%3$s\n已采集 %4$d / 4</string>
     <string name="diag_detected">检测到</string>
     <string name="diag_absent">未检测到</string>
     <string name="diag_unknown">未知</string>
@@ -39,5 +39,4 @@
     <string name="diag_valid">有效 %1$d　丢弃 %2$d　%3$.2f 次/秒</string>
     <string name="diag_nav_fields">广播计数　%1$s\n字段　%2$s</string>
     <string name="diag_output_hint">驻车采集 · 90 秒自动定格。导出时冻结本页并合并全部场景，隐去曲名和路线。</string>
-    <string name="diag_count">已采集 %1$d / 4</string>
 </resources>

@@ -1,0 +1,3 @@
+<resources>
+    <string name="storage_settings_failed">无法打开系统存储管理</string>
+</resources>

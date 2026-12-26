@@ -18,4 +18,5 @@
     <string-array name="garage_angles"><item>SUV</item><item>轿车</item><item>越野车</item><item>皮卡</item><item>跨界车</item></string-array>
     <string name="desktop_car">切换车身类型</string>
     <string name="center_help_text">左滑进入音乐页，右滑返回。点齿轮打开设置，在通用中选择车机应用。长按车模进入车库，长按音乐卡片选择音源。\n\n请在驻车时检查系统返回、原厂功能及悬浮窗显示范围。确认兼容后再选择默认桌面。</string>
+    <string name="platform_fallback">原入口不可用，尝试打开系统设置</string>
 </resources>

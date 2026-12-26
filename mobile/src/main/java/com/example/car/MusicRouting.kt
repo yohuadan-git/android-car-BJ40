@@ -55,3 +55,23 @@ internal fun MediaController.candidate(
 
 // A player may report paused, skipping, buffering, or briefly remove its session between songs.
 internal const val TRACK_CHANGE_GRACE_MS = 2_500L
+
+// A head unit can wake before the media service is ready. Never poll indefinitely.
+internal class MediaReconnect {
+    private var attempts = 0
+
+    fun nextDelay(): Long? {
+        val delay = when (attempts) {
+            0 -> 500L
+            1 -> 1500L
+            2 -> 4000L
+            else -> return null
+        }
+        attempts++
+        return delay
+    }
+
+    fun reset() {
+        attempts = 0
+    }
+}

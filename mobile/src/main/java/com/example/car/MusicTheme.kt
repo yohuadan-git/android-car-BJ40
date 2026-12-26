@@ -32,7 +32,7 @@ internal enum class MusicTheme(val label: Int, val preview: Int, val wallpaper: 
 }
 
 internal class MusicThemeStore(context: Context) {
-    private val prefs = context.getSharedPreferences("music_page", Context.MODE_PRIVATE)
+    private val prefs = context.launcherPreferences("music_page")
 
     var theme: MusicTheme
         get() = MusicTheme.restore(prefs.getString("theme", null))

@@ -10,7 +10,6 @@
     <string name="dashboard_navigation_status">准备出发</string>
     <string name="amap_open_full">打开高德导航</string>
     <string name="favorites">常用应用</string>
-    <string name="favorites_hint">在全部应用页多选管理；长按已固定应用可移除</string>
     <string name="all_apps">全部应用</string>
     <string name="search_apps">搜索应用</string>
     <string name="amap">高德地图</string>
@@ -49,13 +48,11 @@
     <string name="cleaning_background">正在检查后台应用…</string>
     <string name="background_cleaned">已请求清理 %1$d 个缓存应用</string>
     <string name="nothing_to_clean">当前没有可安全清理的缓存应用</string>
-    <string name="storage_settings_failed">无法打开系统存储管理</string>
     <string name="shortcut_failed">无法打开“%1$s”</string>
     <string name="close">关闭</string>
     <string name="apps_loading">正在读取应用…</string>
     <string name="apps_count">已发现 %1$d 个应用</string>
     <string name="pin_app">点击应用打开；进入管理模式可多选常用应用</string>
-    <string name="empty_slot">添加</string>
     <string name="manage_favorites">管理常用</string>
     <string name="save_favorites">保存选择</string>
     <string name="cancel">取消</string>
@@ -66,7 +63,6 @@
     <string name="favorites_full">常用应用最多可固定 6 个</string>
     <string name="launch_failed">无法启动“%1$s”</string>
     <string name="app_unavailable">应用已卸载或暂时不可用</string>
-    <string name="no_apps">没有找到可启动的应用</string>
     <string name="media_access_name">轻行桌面音乐控制</string>
     <string name="select_music_app">选择音乐应用</string>
     <string name="music_app_not_selected">请选择本地音乐应用</string>
@@ -78,9 +74,7 @@
     <string name="media_waiting_title">等待音乐播放</string>
     <string name="media_unknown_title">未知歌曲</string>
     <string name="media_unknown_artist">正在播放</string>
-    <string name="media_label">音乐</string>
     <string name="media_authorize">请授权</string>
-    <string name="audio_track">真实音轨</string>
     <string name="audio_track_permission_hint">点击音轨授权真实音频动画</string>
     <string name="audio_track_permission_denied">未获得录音权限，继续使用状态动画</string>
     <string name="audio_track_unavailable">车机暂不支持输出音轨采样</string>
@@ -111,7 +105,6 @@
     <string name="music_missing_lyrics">暂无歌词</string>
     <string name="music_auto_hide">5 秒后隐藏控件</string>
     <string name="apps_retry">暂时无法读取应用，点按全部应用重试</string>
-    <string name="desktop_order">卡片布局</string>
     <string name="order_classic">经典布局</string>
     <string name="order_music">音乐靠左</string>
     <string name="order_shortcuts">快捷靠左</string>
@@ -128,7 +121,6 @@
     <string name="desktop_tint">壁纸取色</string>
     <string name="desktop_save">完成</string>
     <string name="desktop_restore_layout">恢复默认布局</string>
-    <string name="desktop_backup">配置迁移</string>
     <string name="desktop_export">导出配置</string>
     <string name="desktop_import">导入配置</string>
     <string name="backup_success">配置已导出，未包含壁纸图片和系统授权</string>
@@ -305,7 +297,6 @@
     <string name="meter_audio_info">来源　%1$s\n状态　%2$s　·　%3$d 个会话\n歌曲／电台　%4$s\n歌手　%5$s\n操作码　%6$s\n最近播放　%7$s</string>
     <string name="meter_playing">播放中</string>
     <string name="meter_paused">暂停</string>
-    <string name="meter_idle">未检测到播放</string>
     <string name="meter_other">状态码 %1$d</string>
     <string name="meter_nav_info">引导 10001 × %1$d　状态 10019 × %2$d\nTYPE %3$s　ICON %4$s　STATE %5$s\n当前　%6$s\n下一　%7$s\n%8$s\n%9$s</string>
     <string name="meter_nav_off">导航监听已关闭，请在导航诊断中开启</string>

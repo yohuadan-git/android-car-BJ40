@@ -3,7 +3,6 @@ package com.yohuadan.bj40launcher
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -15,7 +14,7 @@ import android.widget.TextView
 
 internal class IslandSettings(context: Context) {
     // Android grants are always checked on this device.
-    private val prefs = context.getSharedPreferences("music_island", Context.MODE_PRIVATE)
+    private val prefs = context.launcherPreferences("music_island")
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(value) = prefs.edit().putBoolean("enabled", value).apply()
@@ -496,7 +495,7 @@ internal class IslandSettingsView(
     }
 
     fun refresh() {
-        val allowed = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        val allowed = context.overlayGrant() == true
         val listening = runCatching { listenerGranted() }.getOrDefault(false)
         fun title(res: Int, granted: Boolean) = context.getString(
             if (granted) R.string.island_authorized else R.string.island_grant, context.getString(res)

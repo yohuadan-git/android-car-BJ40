@@ -44,9 +44,11 @@ internal fun Context.notificationGrant(): Boolean? {
     }.getOrNull()
 }
 
+internal fun Context.overlayGrant() = runCatching { Settings.canDrawOverlays(this) }.getOrNull()
+
 internal fun Context.launcherAccess(notifications: Boolean? = notificationGrant()) = LauncherAccess(
     notifications,
-    runCatching { Settings.canDrawOverlays(this) }.getOrNull(),
+    overlayGrant(),
     usageGrant(),
     runCatching { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }.getOrNull()
 )

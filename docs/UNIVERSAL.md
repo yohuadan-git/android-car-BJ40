@@ -96,7 +96,7 @@ adb shell am start -n com.yohuadan.carlauncher/com.yohuadan.bj40launcher.MainAct
 
 ## 验证记录
 
-第八阶段覆盖 Android 9 至 16（含 12L），见[回归矩阵、未验证项与复现步骤](UNIVERSAL_QA.md)。
+第八阶段覆盖 Android 9 至 16（含 12L），见[回归矩阵、未验证项与复现步骤](UNIVERSAL_QA.md)。第 8.5 阶段的性能对比、权限修复和 Release 测试范围见[质量记录](UNIVERSAL_QUALITY.md)。
 
 ## 开发约定
 

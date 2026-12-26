@@ -1,9 +1,6 @@
 package com.yohuadan.bj40launcher
 
-import android.app.NotificationManager
-import android.content.ComponentName
 import android.content.Context
-import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -40,10 +37,7 @@ internal data class IslandBackup(val style: IslandStyle, val rule: IslandRule, v
         val settings = IslandSettings(context)
         settings.save(style)
         settings.rule = rule
-        settings.enabled = enabled && Settings.canDrawOverlays(context) &&
-            context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(
-                ComponentName(context, MediaNotificationListener::class.java)
-            )
+        settings.enabled = enabled && context.overlayGrant() == true && context.notificationGrant() == true
     }
 
     companion object {

@@ -12,12 +12,12 @@ import android.provider.Settings
 import java.text.Collator
 import java.util.Locale
 
-internal data class LaunchableApp(
+// Identity belongs to one scan. Reinstalled components must not reuse old icons.
+internal class LaunchableApp(
     val component: ComponentName,
     val label: String,
-    val icon: Drawable,
     val launchAction: String? = null,
-    val hasAppIcon: Boolean = true
+    val loadIcon: () -> Drawable?
 )
 
 private const val SYSTEM_FLAGS = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
@@ -59,14 +59,11 @@ internal class LauncherAppRepository(context: Context) {
                 )
             }
             .map {
-                val icon = runCatching { it.getBadgedIcon(0) }.getOrNull()
                 LaunchableApp(
                     component = it.componentName,
                     label = it.label?.toString()?.trim().orEmpty()
                         .ifBlank { it.componentName.packageName },
-                    // 单个应用图标损坏时不能让整份应用列表加载失败。
-                    icon = icon ?: packageManager.defaultActivityIcon,
-                    hasAppIcon = icon != null
+                    loadIcon = { it.getBadgedIcon(0) }
                 )
             }
             .toMutableList()
@@ -107,7 +104,7 @@ internal class LauncherAppRepository(context: Context) {
             component = ComponentName(activityInfo.packageName, activityInfo.name),
             label = resolved.loadLabel(packageManager)?.toString()?.trim().orEmpty()
                 .ifBlank { ANDROID_SETTINGS_PACKAGE },
-            icon = resolved.loadIcon(packageManager),
+            loadIcon = { resolved.loadIcon(packageManager) },
             launchAction = Settings.ACTION_SETTINGS
         )
     }

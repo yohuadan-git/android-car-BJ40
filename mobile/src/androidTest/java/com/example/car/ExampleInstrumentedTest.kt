@@ -5,6 +5,8 @@ import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.widget.ImageView
 import android.view.MotionEvent
+import android.view.View.MeasureSpec
+import kotlin.math.roundToInt
 import org.hamcrest.Matchers.not
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
@@ -280,9 +282,23 @@ class LauncherUiTest {
                 val page = activity.findViewById<MusicPage>(R.id.music_page)
                 page.bind("other", "title", "artist", null, LyricsContent(""), false, false)
                 val icon = page.findViewById<ImageView>(R.id.music_source_icon)
+                // The universal music stage fits both axes. BJ40 keeps the fixed badge.
+                val size = if (CarPlatform.universal)
+                    (40 * minOf(page.width / 1740f, page.height / 720f)).roundToInt() else 40
+                assertEquals(size, icon.width)
+                assertEquals(size, icon.height)
+                assertEquals(true, icon.drawable != null && icon.drawable !is ColorDrawable)
+                fun layout(width: Int, height: Int) {
+                    page.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+                    page.layout(0, 0, width, height)
+                }
+                layout(1740, 720)
                 assertEquals(40, icon.width)
                 assertEquals(40, icon.height)
-                assertEquals(true, icon.drawable != null && icon.drawable !is ColorDrawable)
+                layout(870, 360)
+                assertEquals(if (CarPlatform.universal) 20 else 40, icon.width)
+                assertEquals(icon.width, icon.height)
             }
         }
     }

@@ -35,7 +35,7 @@
     <string name="platform_apps_short">应用管理</string>
     <string name="platform_hidden">隐藏应用</string>
     <string name="platform_target">%1$s　·　%2$s</string>
-    <string name="platform_hidden_hint">勾选后从应用列表和常用应用隐藏，取消勾选即可恢复。系统设置始终保留。</string>
+    <string name="platform_hidden_hint">隐藏只影响应用列表和常用应用，已固定的应用保留名额。取消勾选即可恢复。</string>
     <string name="platform_choose_nav">未发现高德车机版，点按选择其他导航应用</string>
     <string name="dock_clearance">原厂栏避让</string>
     <string name="dock_horizontal">左右留白</string>

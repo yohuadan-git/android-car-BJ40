@@ -18,11 +18,18 @@ internal class IslandSettings(context: Context) {
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(value) = prefs.edit().putBoolean("enabled", value).apply()
+    private fun storedRule(): IslandRule? {
+        if (!prefs.contains("mode") && !prefs.contains("packages")) return IslandRule()
+        val name = prefs.getString("mode", null)
+        val mode = IslandMode.entries.firstOrNull { it.name == name } ?: return null
+        val packages: Set<*> = prefs.getStringSet("packages", null) ?: return null
+        if (packages.any { it !is String || it.isBlank() }) return null
+        return IslandRule(mode, packages.filterIsInstance<String>().toSet())
+    }
+
+    val invalidRule get() = storedRule() == null
     var rule: IslandRule
-        get() = IslandRule(
-            IslandMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: IslandMode.ALL,
-            prefs.getStringSet("packages", emptySet()).orEmpty().toSet()
-        )
+        get() = storedRule() ?: IslandRule(IslandMode.ONLY)
         set(value) {
             prefs.edit().putString("mode", value.mode.name).putStringSet("packages", value.packages).apply()
         }
@@ -209,7 +216,7 @@ internal class IslandSettingsView(
         sample.lyric(context.getString(R.string.island_demo))
         sample.artwork(demo)
         sample.style(style.active(lighting))
-        sample.bars.playing = style.wave
+        sample.bars.mode = if (style.wave) IslandBars.Mode.DECORATIVE else IslandBars.Mode.OFF
         body.addView(sample, LinearLayout.LayoutParams(style.width, style.height).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setMargins(0, dp(12), 0, dp(8))
@@ -438,7 +445,8 @@ internal class IslandSettingsView(
         fun update() {
             selectButton(modes, rule.mode.ordinal)
             usage.visibility = if (rule.mode == IslandMode.ALL) GONE else VISIBLE
-            count.text = context.getString(R.string.island_count, rule.packages.size)
+            count.text = if (settings.invalidRule) context.getString(R.string.island_rule_invalid)
+            else context.getString(R.string.island_count, rule.packages.size)
         }
         IslandMode.entries.forEach { mode ->
             modes.addView(action {

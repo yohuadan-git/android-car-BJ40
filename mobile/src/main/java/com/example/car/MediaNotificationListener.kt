@@ -23,7 +23,7 @@ class MediaNotificationListener : NotificationListenerService() {
     }
 
     private fun monitorOverlay(enable: Boolean) {
-        if (!CarPlatform.universal || monitoringOverlay == enable) return
+        if (monitoringOverlay == enable) return
         val ops = getSystemService(AppOpsManager::class.java) ?: return
         // Some head units omit this callback. Keep checking the grant before each show.
         runCatching {
@@ -35,11 +35,11 @@ class MediaNotificationListener : NotificationListenerService() {
     private fun updateIsland() {
         val enabled = !launcherOnScreen && IslandSettings(this).enabled
         monitorOverlay(enabled)
-        if (!enabled || (CarPlatform.universal && overlayGrant() != true)) {
+        if (!enabled || overlayGrant() != true) {
             island?.stop()
             island = null
         } else if (island == null) {
-            island = MusicIsland(this, lastSource, knownPlayers).also { it.start() }
+            island = MusicIsland(this, lastSource, knownPlayers).takeIf { it.start() }
         }
     }
 

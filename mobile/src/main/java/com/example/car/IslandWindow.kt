@@ -54,7 +54,12 @@ internal class IslandWindow(
         }
     }
     private val small = IslandCapsule(context)
-    private var capturing = false
+    private val captureRetry = MediaReconnect()
+    private var captureBlocked = false
+    private val retryCapture = Runnable {
+        captureBlocked = false
+        updateBars()
+    }
     private val capture = OutputMixVisualizer { data -> small.bars.sample(data) }
     private val large = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
@@ -196,13 +201,34 @@ internal class IslandWindow(
         }
     }
 
+    private fun stopCapture() {
+        small.removeCallbacks(retryCapture)
+        captureBlocked = false
+        captureRetry.reset()
+        capture.stop()
+    }
+
     private fun updateBars() {
         val active = profile.performance != Performance.FAST && visible && !expanded && playing && style.wave && !style.skin.minimal
-        small.bars.playing = active
-        if (active == capturing) return
-        capturing = active
-        if (active && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED) capture.start() else capture.stop()
+        val permitted = active && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        small.bars.mode = when {
+            !permitted -> {
+                stopCapture()
+                if (active) IslandBars.Mode.DECORATIVE else IslandBars.Mode.OFF
+            }
+            // Playback callbacks must not restart an unavailable effect in a tight loop.
+            captureBlocked -> IslandBars.Mode.DECORATIVE
+            capture.start() -> {
+                captureRetry.reset()
+                IslandBars.Mode.CAPTURE
+            }
+            else -> {
+                captureBlocked = true
+                captureRetry.nextDelay()?.let { small.postDelayed(retryCapture, it) }
+                IslandBars.Mode.DECORATIVE
+            }
+        }
     }
 
     private fun position() {
@@ -324,15 +350,14 @@ internal class IslandWindow(
     }
 
     fun hide() {
+        stopCapture()
         if (visible) runCatching { wm.removeViewImmediate(root) }
         root.removeCallbacks(move)
         root.removeCallbacks(reflow)
         movePending = false
         dragging = false
         small.foreground = null
-        capturing = false
-        capture.stop()
-        small.bars.playing = false
+        small.bars.mode = IslandBars.Mode.OFF
         small.artwork(null)
         lastArt = null
         bigCover.setImageDrawable(null)

@@ -2,14 +2,12 @@ package com.yohuadan.bj40launcher
 
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
@@ -22,8 +20,6 @@ internal class MusicIsland(
     private var previous: String?,
     private val knownPlayers: Set<String>
 ) {
-    private val manager = service.getSystemService(MediaSessionManager::class.java)
-    private val component = ComponentName(service, MediaNotificationListener::class.java)
     private val apps = MusicAppStore(service)
     private val handler = Handler(Looper.getMainLooper())
     private val settings = IslandSettings(service)
@@ -46,6 +42,7 @@ internal class MusicIsland(
     private var selected: MediaController? = null
     private var state: PlaybackState? = null
     private var length = 0L
+    private val sessionLyrics = SessionLyrics()
     private var lyrics: LyricsContent? = null
     private var fallback = ""
     private var artId: Int? = null
@@ -64,27 +61,31 @@ internal class MusicIsland(
     }
     private val pauseTimeout = Runnable { hide() }
     private val tick = Runnable { render() }
-    private val reconnect = MediaReconnect()
-    private val retry = Runnable { resumeWatching() }
     private val refresh = Runnable { if (watching) choose() }
     private val notification: () -> Unit = { scheduleRefresh() }
-    private val sessions = MediaSessionManager.OnActiveSessionsChangedListener {
-        if (watching) watch(it.orEmpty())
-    }
+    private val sessions = MediaSessionObserver(
+        service, handler,
+        canConnect = {
+            running && service.notificationGrant() == true && service.overlayGrant() == true &&
+                service.getSystemService(PowerManager::class.java).isInteractive &&
+                !service.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        },
+        received = ::watch,
+        disconnected = ::suspendWatching
+    )
     private val callback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) = scheduleRefresh()
         override fun onPlaybackStateChanged(state: PlaybackState?) = scheduleRefresh()
         override fun onExtrasChanged(extras: android.os.Bundle?) = scheduleRefresh()
         override fun onSessionDestroyed() {
-            if (watching) watch(runCatching { manager.getActiveSessions(component) }.getOrDefault(emptyList()))
+            if (watching) sessions.refresh()
         }
     }
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_SCREEN_OFF) {
                 resetInteraction()
-                reconnect.reset()
-                suspendWatching()
+                sessions.stop()
             } else if (intent.action == Intent.ACTION_TIME_TICK || intent.action == Intent.ACTION_TIME_CHANGED ||
                 intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
                 if (watching && options.active(profile.lighting).skin != skin) scheduleRefresh()
@@ -92,9 +93,9 @@ internal class MusicIsland(
         }
     }
 
-    fun start() {
-        if (service.overlayGrant() != true) return
-        running = true
+    fun start(): Boolean {
+        if (running) return true
+        if (service.overlayGrant() != true || settings.invalidRule) return false
         service.registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -105,29 +106,21 @@ internal class MusicIsland(
                 addAction(Intent.ACTION_TIMEZONE_CHANGED)
             }
         })
+        running = true
         resumeWatching()
+        return true
     }
 
     private fun resumeWatching() {
-        if (!running || watching || !service.getSystemService(PowerManager::class.java).isInteractive ||
-            service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
-        handler.removeCallbacks(retry)
-        watching = true
-        MediaNotificationListener.addObserver(notification)
-        runCatching {
-            manager.addOnActiveSessionsChangedListener(sessions, component, handler)
-            watch(manager.getActiveSessions(component))
-            reconnect.reset()
-        }.onFailure {
-            suspendWatching()
-            if (CarPlatform.universal && running && service.notificationGrant() == true) {
-                reconnect.nextDelay()?.let { handler.postDelayed(retry, it) }
-            }
-        }
+        if (running && !watching) sessions.refresh()
     }
 
     private fun watch(list: List<MediaController>) {
-        players.forEach { it.unregisterCallback(callback) }
+        if (!watching) {
+            watching = true
+            MediaNotificationListener.addObserver(notification)
+        }
+        players.forEach { runCatching { it.unregisterCallback(callback) } }
         players = if (apps.follow) list else list.filter { it.packageName == apps.selectedPackage() }
         players.forEach { it.registerCallback(callback, handler) }
         scheduleRefresh()
@@ -145,6 +138,7 @@ internal class MusicIsland(
         val candidates = players.map { it.candidate(locked, follow) { it.packageName in knownPlayers } }
         val player = choosePlayer(candidates, locked, follow, previous)?.let(players::get)
         val keepOpen = expandedUntil > SystemClock.uptimeMillis()
+        if (player?.sessionToken != selected?.sessionToken) sessionLyrics.clear()
         selected = player
         val playback = player?.playbackState
         val playing = playback?.state == PlaybackState.STATE_PLAYING
@@ -186,7 +180,7 @@ internal class MusicIsland(
             ?: metadata?.description?.subtitle?.toString().orEmpty()
         fallback = if (artist.isBlank()) title else "$title · $artist"
         length = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        lyrics = findLyrics(player)
+        lyrics = sessionLyrics.read(player, player.track(metadata, playback), metadata, playback.extras)
         val art = metadata?.description?.iconBitmap
         if (artId != art?.generationId) {
             artId = art?.generationId
@@ -275,6 +269,7 @@ internal class MusicIsland(
         awaitingPlayer = false
         state = null
         lyrics = null
+        sessionLyrics.clear()
         artId = null
         thumbnail = null
         overlay?.hide()
@@ -283,8 +278,7 @@ internal class MusicIsland(
     private fun suspendWatching() {
         watching = false
         MediaNotificationListener.removeObserver(notification)
-        runCatching { manager.removeOnActiveSessionsChangedListener(sessions) }
-        players.forEach { it.unregisterCallback(callback) }
+        players.forEach { runCatching { it.unregisterCallback(callback) } }
         players = emptyList()
         selected = null
         MediaNotificationListener.setObservedPackage(null)
@@ -305,7 +299,7 @@ internal class MusicIsland(
         if (!running) return
         running = false
         service.unregisterReceiver(screen)
-        suspendWatching()
+        sessions.stop()
     }
 }
 

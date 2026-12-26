@@ -165,7 +165,8 @@ internal class IslandBars(context: Context) : View(context) {
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
     private val levels = FloatArray(6)
     private var lastSample = 0L
-    var playing = false
+    enum class Mode { OFF, DECORATIVE, CAPTURE }
+    var mode = Mode.OFF
         set(value) {
             if (field == value) return
             field = value
@@ -180,7 +181,7 @@ internal class IslandBars(context: Context) : View(context) {
     }
 
     fun sample(data: ByteArray) {
-        if (!playing || data.isEmpty()) return
+        if (mode != Mode.CAPTURE || data.isEmpty()) return
         lastSample = SystemClock.uptimeMillis()
         for (i in levels.indices) {
             var peak = 0f
@@ -201,14 +202,14 @@ internal class IslandBars(context: Context) : View(context) {
         val step = width / 6f
         val mid = height / 2f
         for (i in levels.indices) {
-            val amplitude = when {
-                !playing -> 0f
-                lastSample > 0 && now - lastSample < 500 -> levels[i]
-                else -> 0.42f + 0.34f * sin(now % 60000 * 0.009f + i * 2.3f) + 0.12f * sin(i + now % 60000 * 0.016f)
+            val amplitude = when (mode) {
+                Mode.OFF -> 0f
+                Mode.CAPTURE -> if (lastSample > 0 && now - lastSample < 500) levels[i] else 0f
+                Mode.DECORATIVE -> 0.42f + 0.34f * sin(now % 60000 * 0.009f + i * 2.3f) + 0.12f * sin(i + now % 60000 * 0.016f)
             }
             val h = mid * (0.14f + amplitude * 0.84f)
             canvas.drawRoundRect(i * step, mid-h, i * step + step * 0.58f, mid+h, 3f, 3f, brush)
         }
-        if (playing && isShown && windowVisibility == VISIBLE) postInvalidateDelayed(100)
+        if (mode != Mode.OFF && isShown && windowVisibility == VISIBLE) postInvalidateDelayed(100)
     }
 }

@@ -56,6 +56,7 @@
     <string name="manage_favorites">管理常用</string>
     <string name="save_favorites">保存选择</string>
     <string name="cancel">取消</string>
+    <string name="favorites_with_hidden">常用 %1$d/%2$d（含隐藏 %3$d）</string>
     <string name="favorites_selection_count">常用应用 %1$d / %2$d</string>
     <string name="favorites_updated">常用应用已更新</string>
     <string name="pinned">已固定“%1$s”</string>
@@ -342,6 +343,7 @@
     <string name="island_fixed">固定皮肤</string>
     <string name="island_day">日间皮肤</string>
     <string name="island_night">夜间皮肤</string>
+    <string name="island_rule_invalid">显示规则异常，已暂停显示，请重新选择范围</string>
     <string name="island_all">全部显示</string>
     <string name="island_only">仅在选中应用显示</string>
     <string name="island_except">在选中应用隐藏</string>

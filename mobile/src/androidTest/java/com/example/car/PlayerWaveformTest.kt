@@ -80,7 +80,10 @@ class PlayerWaveformTest {
                         page.selectTheme(theme)
                         assertTrue(page.needsAudio)
                         page.waveform(data)
-                        assertEquals(341, page.findViewById<SeekBar>(R.id.wave_timeline).progress)
+                        val bar = page.findViewById<SeekBar>(R.id.wave_timeline)
+                        assertEquals(100_000, bar.max)
+                        assertEquals(34_126, bar.progress)
+                        assertEquals(341, bar.progress / 100)
                     }
                     page.selectTheme(MusicTheme.WILDERNESS)
                 }
@@ -90,7 +93,7 @@ class PlayerWaveformTest {
                     assertEquals(View.INVISIBLE, wave().visibility)
                     capture("normal")
                 }
-                // Feed the same cadence as the output-mix Visualizer across auto-hide.
+                // Keep the 12 Hz baseline input to verify that rendering is independent of sample cadence.
                 val draws = java.util.concurrent.atomic.AtomicInteger()
                 val counter = android.view.ViewTreeObserver.OnDrawListener { draws.incrementAndGet() }
                 scenario.onActivity { page.viewTreeObserver.addOnDrawListener(counter) }
@@ -147,6 +150,47 @@ class PlayerWaveformTest {
             themes.autoHide = previous.autoHide
             themes.motion = previous.motion
             LayoutModeStore(context).save(previous.page)
+        }
+    }
+
+    @Test fun performanceModesAndInactivePagesGateWaveCapture() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = MusicThemeStore(context)
+        val motion = store.motion
+        val theme = store.theme
+        val modes = LayoutModeStore(context)
+        val original = modes.load()
+        try {
+            store.motion = true
+            store.theme = MusicTheme.WILDERNESS
+            modes.save(LayoutMode.CLASSIC)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    val page = MusicPage(activity, { it.run() }, {}, {}, {}, {}, {}, { null }, {}, {})
+                    activity.setContentView(page)
+                    val options = CabinOptions()
+                    page.setActive(true)
+                    page.bind("test", "track", "artist", null, LyricsContent(""), true, true)
+                    page.configure(options, false, performance = Performance.FAST)
+                    assertFalse(page.needsAudio)
+                    page.configure(options, false, performance = Performance.BALANCED)
+                    assertTrue(page.needsAudio)
+                    page.configure(options, false, performance = Performance.VISUAL)
+                    assertTrue(page.needsAudio)
+                    page.configure(options.with(Option.PROGRESS_WAVE, 3), false)
+                    assertFalse(page.needsAudio)
+                    page.configure(options, false)
+                    assertTrue(page.needsAudio)
+                    page.setActive(false)
+                    assertFalse(page.needsAudio)
+                    page.waveform(byteArrayOf(0, 1))
+                    assertEquals(View.INVISIBLE, page.findViewById<View>(R.id.immersive_wave).visibility)
+                }
+            }
+        } finally {
+            store.motion = motion
+            store.theme = theme
+            modes.save(original)
         }
     }
 }

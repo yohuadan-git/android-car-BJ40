@@ -23,16 +23,15 @@ internal class SystemShortcutManager(
             }
             LauncherToast.show(activity, R.string.platform_fallback)
         }
-        runCatching { intentStarter(requireNotNull(fallback)) }
+        val intent = if (slot == CarShortcut.NAVIGATION) activity.defaultAmapIntent() else fallback
+        runCatching { intentStarter(requireNotNull(intent)) }
             .recoverCatching {
                 if (slot != CarShortcut.HOME) throw it
                 intentStarter(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             }.onFailure { failureReporter(label) }
     }
 
-    override fun openAmap() = open(CarShortcut.NAVIGATION,
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(AMAP_PACKAGE), R.string.amap)
-
+    override fun openAmap() = open(CarShortcut.NAVIGATION, null, R.string.amap)
     override fun openRadio() = open(CarShortcut.RADIO, null)
     override fun openFactoryLauncher() = open(CarShortcut.HOME, Intent(Settings.ACTION_HOME_SETTINGS))
     override fun openCarSettings() = open(CarShortcut.SETTINGS, Intent(Settings.ACTION_SETTINGS))

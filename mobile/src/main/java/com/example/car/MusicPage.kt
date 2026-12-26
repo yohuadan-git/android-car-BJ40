@@ -14,8 +14,10 @@ import android.media.Rating
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -43,7 +45,10 @@ internal class MusicPage(
     private val onEffectsChanged: () -> Unit,
     private val requestAudio: () -> Unit,
     private val customize: () -> Unit = {},
-    private val libraryEnabled: Boolean = false
+    private val libraryEnabled: Boolean = false,
+    private val onSeek: (PlaybackTrack?, Long) -> Unit = { _, target ->
+        controller()?.transportControls?.seekTo(target)
+    }
 ) : FrameLayout(context) {
     private var options = CabinOptions()
     private var night = false
@@ -59,10 +64,25 @@ internal class MusicPage(
         visibility = INVISIBLE
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+    private var performance = Performance.BALANCED
+    private val frameClock = WaveClock()
+    private val choreographer = Choreographer.getInstance()
+    private var framePending = false
+    private val waveFrame = Choreographer.FrameCallback { time ->
+        framePending = false
+        if (canRenderWave()) {
+            val seconds = frameClock.tick(time, performance.waveFps)
+            if (seconds > 0f) {
+                samples.advance(seconds)
+                if (immersive) wave.invalidate() else timeline.invalidate()
+            }
+            scheduleWaveFrame()
+        } else frameClock.reset()
+    }
     private var lastSampleMs = 0L
     private val staleWave = object : Runnable {
         override fun run() {
-            val remaining = 900L - (android.os.SystemClock.uptimeMillis() - lastSampleMs)
+            val remaining = 900L - (SystemClock.uptimeMillis() - lastSampleMs)
             if (remaining > 0) postDelayed(this, remaining) else clearWaveform()
         }
     }
@@ -85,6 +105,8 @@ internal class MusicPage(
     private var playing = false
     private var hasSession = false
     private var position = 0L
+    private var positionTime = 0L
+    private var playbackRate = 0f
     private var duration = 0L
     private var lyrics = LyricsContent("")
     private var lyricIndex = Int.MIN_VALUE
@@ -105,11 +127,13 @@ internal class MusicPage(
     private lateinit var total: TextView
     private lateinit var timeline: SeekBar
     private val lines = mutableMapOf<Int, TextView>()
+    private var boundTrack: PlaybackTrack? = null
+    private var dragTrack: PlaybackTrack? = null
     private var seeking = false
     val waveColor get() = theme.waveColor()
     val controlsVisible get() = !immersive && picker == null
-    private val waveEnabled get() = options[Option.PROGRESS_WAVE] != 3 || options[Option.IMMERSIVE_WAVE] != 3
-    val needsAudio get() = active && motion && options.motion && picker == null &&
+    private val waveEnabled get() = options[if (immersive) Option.IMMERSIVE_WAVE else Option.PROGRESS_WAVE] != 3
+    val needsAudio get() = active && performance != Performance.FAST && motion && options.motion && picker == null &&
         (theme == MusicTheme.HIFI || waveEnabled)
 
     init {
@@ -187,15 +211,23 @@ internal class MusicPage(
         scene.setContentTransform(unit, stage.left.toFloat(), stage.top.toFloat())
     }
 
-    fun configure(next: CabinOptions, dark: Boolean, force: Boolean = false) {
-        if (!force && night == dark && options == next) return
+    fun configure(
+        next: CabinOptions,
+        dark: Boolean,
+        force: Boolean = false,
+        performance: Performance = this.performance
+    ) {
+        val changed = performance != this.performance
+        if (!force && !changed && night == dark && options == next) return
+        this.performance = performance
+        if (changed) frameClock.reset()
         val previous = options
         options = next
         night = dark
         autoHide = store.autoHide
         motion = store.motion
         val chosen = next.theme(night, store.theme)
-        if (!force && previous == next && chosen == theme) return
+        if (!force && !changed && previous == next && chosen == theme) return
         if (picker != null) closePicker()
         theme = chosen
         revealControls()
@@ -380,25 +412,31 @@ internal class MusicPage(
         timeline = object : SeekBar(context) {
             override fun onDraw(canvas: Canvas) {
                 val enabled = samples.available && options[Option.PROGRESS_WAVE] != 3
+                val fraction = if (seeking || !playing) progress.toFloat() / max else
+                    playbackFraction(position, duration, playbackRate, SystemClock.elapsedRealtime() - positionTime)
                 waveProgress.draw(canvas, paddingLeft.toFloat(), width - paddingRight.toFloat(),
-                    height.toFloat(), progress.toFloat() / max, if (enabled) theme.waveColor() else accent,
+                    height.toFloat(), fraction, if (enabled) theme.waveColor() else accent,
                     options[Option.PROGRESS_WAVE], isPressed)
             }
         }.apply {
             id = R.id.wave_timeline
-            max = 1000
+            max = MUSIC_PROGRESS_MAX
             setPadding(16, 0, 16, 0)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar) {
                     parent.requestDisallowInterceptTouchEvent(true)
+                    dragTrack = boundTrack
                     seeking = true
                 }
                 override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                    if (user) elapsed.text = formatMediaTime(duration * value / max)
+                    if (user) elapsed.text = formatMediaTime(seekPosition(duration, value, max))
                 }
                 override fun onStopTrackingTouch(bar: SeekBar) {
                     seeking = false
-                    controller()?.transportControls?.seekTo(duration * bar.progress / max)
+                    val target = seekPosition(duration, bar.progress, max)
+                    onSeek(dragTrack, target)
+                    dragTrack = null
+                    elapsed.text = formatMediaTime(position)
                 }
             })
         }
@@ -519,7 +557,8 @@ internal class MusicPage(
     fun bind(
         source: String, title: String, artist: String, artwork: Bitmap?,
         content: LyricsContent, isPlaying: Boolean, connected: Boolean,
-        id: String? = null, queueId: Long? = null, sourceIcon: Drawable? = null
+        id: String? = null, queueId: Long? = null, sourceIcon: Drawable? = null,
+        track: PlaybackTrack? = null, availableActions: Long = transportActions(controller()?.playbackState?.actions)
     ) {
         val wasPlaying = playing
         if (mediaId != id || trackTitle != title || sourceName != source) clearWaveform()
@@ -540,7 +579,8 @@ internal class MusicPage(
         lyrics = content
         playing = isPlaying
         hasSession = connected
-        actions = transportActions(controller()?.playbackState?.actions)
+        boundTrack = track
+        actions = availableActions
         trackCover = artwork
         refresh()
         // Song changes are not touches. Preserve the hidden state and the current idle deadline.
@@ -581,7 +621,7 @@ internal class MusicPage(
         play.alpha = if (play.isEnabled) 1f else 0.55f
         if (libraryEnabled) heart.setColorFilter(if (liked()) 0xffff615b.toInt() else theme.accent)
         if (theme == MusicTheme.GALLERY) updateQueue(controller()?.queue) else scene.cover(trackCover)
-        progress(position, duration)
+        progress(position, duration, playbackRate)
         updateMotion()
     }
 
@@ -655,7 +695,9 @@ internal class MusicPage(
         }
     }
 
-    fun progress(now: Long, length: Long) {
+    fun progress(now: Long, length: Long, rate: Float = 0f) {
+        positionTime = SystemClock.elapsedRealtime()
+        playbackRate = rate
         val timeChanged = position / 1000 != now / 1000 || elapsed.text.isEmpty()
         val lengthChanged = duration != length || total.text.isEmpty()
         position = now
@@ -693,18 +735,29 @@ internal class MusicPage(
             2 -> 1.6f
             else -> 1f
         }
-        lastSampleMs = android.os.SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        val interval = if (samples.available) now - lastSampleMs else DEFAULT_CAPTURE_MS
+        lastSampleMs = now
         if (!samples.available) postDelayed(staleWave, 900L)
-        samples.update(data, gain)
-        if (immersive && options[Option.IMMERSIVE_WAVE] != 3) {
-            if (wave.visibility != VISIBLE) showWave(true)
-            wave.invalidate()
-        } else if (!immersive && options[Option.PROGRESS_WAVE] != 3) {
-            timeline.invalidate()
-        }
+        samples.update(data, gain, interval)
+        if (immersive && wave.visibility != VISIBLE) showWave(true)
+        scheduleWaveFrame()
+    }
+
+    private fun canRenderWave() = samples.available && playing && needsAudio && waveEnabled &&
+        isAttachedToWindow && isShown && windowVisibility == VISIBLE &&
+        SystemClock.uptimeMillis() - lastSampleMs < 180L
+
+    private fun scheduleWaveFrame() {
+        if (framePending || !canRenderWave()) return
+        framePending = true
+        choreographer.postFrameCallback(waveFrame)
     }
 
     fun clearWaveform() {
+        if (framePending) choreographer.removeFrameCallback(waveFrame)
+        framePending = false
+        frameClock.reset()
         removeCallbacks(staleWave)
         if (!samples.available) return
         samples.clear()
@@ -740,7 +793,7 @@ internal class MusicPage(
 
     private fun updateMotion() {
         val animate = active && picker == null && motion && options.motion
-        if (!animate || !playing || !waveEnabled) clearWaveform()
+        if (!animate || !playing || !waveEnabled || performance == Performance.FAST) clearWaveform()
         scene.animatePlayback(animate && playing, animate)
     }
 
@@ -762,8 +815,10 @@ internal class MusicPage(
 
     private fun setImmersive(hidden: Boolean) {
         if (immersive == hidden) return
+        val wasNeeded = needsAudio
         immersive = hidden
-        showWave(hidden)
+        if (!waveEnabled) clearWaveform() else showWave(hidden)
+        if (wasNeeded != needsAudio) onEffectsChanged()
         val durationMs = if (motion && options.motion && active) 240L else 0L
         controls.animate().cancel()
         controls.visibility = VISIBLE

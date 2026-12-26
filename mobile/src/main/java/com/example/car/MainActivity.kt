@@ -13,7 +13,6 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.ImageDecoder
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -22,7 +21,6 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
-import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
@@ -137,18 +135,22 @@ class MainActivity : Activity() {
     private var pageContainer: FrameLayout? = null
     private var classicPageDot: View? = null
     private var musicPageDot: View? = null
-    private lateinit var mediaSessionManager: MediaSessionManager
     private lateinit var outputMixVisualizer: OutputMixVisualizer
     private lateinit var wallpaperView: ImageView
     private lateinit var auroraBackgroundView: AuroraBackgroundView
     private val mediaPanels = mutableListOf<MediaPanelViews>()
 
     private var activeMediaController: MediaController? = null
-    private var mediaSessionListenerRegistered = false
     private var startGeneration = 0
     private var mediaReady = false
-    private val reconnect = MediaReconnect()
-    private val retryMedia = Runnable { connectToMediaSession() }
+    private val sessions by lazy {
+        MediaSessionObserver(
+            this, mainHandler,
+            canConnect = { activityStarted && mediaReady && hasNotificationAccess() },
+            received = ::connectToMediaController,
+            disconnected = ::disconnectMediaSession
+        )
+    }
     private val mediaConnectionChanged: () -> Unit = {
         if (activityStarted && mediaReady) {
             center?.refreshPermissions?.invoke()
@@ -157,18 +159,16 @@ class MainActivity : Activity() {
     }
     private var activityStarted = false
     private var mediaPlaying = false
-    private var mediaDurationMs = 0L
-    private var mediaPositionBaseMs = 0L
-    private var mediaPositionTimestampMs = 0L
-    private var mediaPlaybackSpeed = 0f
-    private var lastMediaResyncElapsedMs = 0L
+    private val playback = PlaybackProgressController()
+    private val sessionLyrics = SessionLyrics()
     private var audioTrackUnavailableNotified = false
-    private var loadedWallpaperUri: Uri? = null
-    private var wallpaperLoadVersion = 0
+    private lateinit var wallpapers: WallpaperController
     private var pendingVehiclePhoto: Long? = null
     private var currentLayoutMode = LayoutMode.CLASSIC
 
-    private var installedApps: List<LaunchableApp> = emptyList()
+    private var catalog = AppCatalog()
+    private val installedApps get() = catalog.installed
+    private var visibleApps: List<LaunchableApp> = emptyList()
     private var packageReceiverRegistered = false
     private var appLoadGeneration = 0
     private var appsDirty = true
@@ -208,13 +208,14 @@ class MainActivity : Activity() {
 
     private val mediaProgressUpdater = object : Runnable {
         override fun run() {
-            if (SystemClock.elapsedRealtime() - lastMediaResyncElapsedMs >=
-                MEDIA_PROGRESS_RESYNC_INTERVAL_MS
-            ) {
-                resyncMediaProgress()
+            if (!activityStarted || artView != null) return
+            if (playback.needsRefresh(SystemClock.elapsedRealtime())) {
+                // The normal binding path also updates play/pause controls and stops this ticker.
+                updateMediaUi()
+                return
             }
             updateMediaProgressUi()
-            if (mediaPlaying && activityStarted && artView == null) {
+            if (mediaPlaying || playback.pending) {
                 val interval = if (currentLayoutMode == LayoutMode.MUSIC && musicPage?.controlsVisible == true) 150L else 500L
                 mainHandler.postDelayed(this, interval)
             }
@@ -242,10 +243,6 @@ class MainActivity : Activity() {
         override fun onSessionDestroyed() {
             connectToMediaSession()
         }
-    }
-
-    private val activeSessionsListener = MediaSessionManager.OnActiveSessionsChangedListener {
-        connectToMediaController(it.orEmpty())
     }
 
     private val notificationLyricsObserver: () -> Unit = {
@@ -284,7 +281,6 @@ class MainActivity : Activity() {
         layoutModeStore = LayoutModeStore(this)
         musicAppStore = MusicAppStore(this)
         wallpaperStore = WallpaperStore(this)
-        mediaSessionManager = getSystemService(MediaSessionManager::class.java)
         outputMixVisualizer = OutputMixVisualizer { waveform ->
             if (!isFinishing && !isDestroyed) {
                 if (currentLayoutMode == LayoutMode.MUSIC) musicPage?.waveform(waveform)
@@ -330,11 +326,10 @@ class MainActivity : Activity() {
         MediaNotificationListener.launcherVisible(true)
         mainHandler.removeCallbacks(clockUpdater)
         mainHandler.post(clockUpdater)
-        mainHandler.removeCallbacks(mediaProgressUpdater)
         ensureMediaProgressTicker()
         registerPackageReceiver()
         MediaNotificationListener.addObserver(notificationLyricsObserver)
-        if (CarPlatform.universal) MediaNotificationListener.addConnectionObserver(mediaConnectionChanged)
+        MediaNotificationListener.addConnectionObserver(mediaConnectionChanged)
         if (currentLayoutMode == LayoutMode.MUSIC && musicPage == null) {
             ensureMusicPage()
             musicPage?.visibility = View.VISIBLE
@@ -358,7 +353,7 @@ class MainActivity : Activity() {
                     mediaReady = true
                     connectToMediaSession()
                     loadInstalledApps()
-                    loadWallpaperAsync()
+                    wallpapers.restore()
                 }
             }
         }
@@ -367,9 +362,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         activityStarted = false
         mediaReady = false
-        mainHandler.removeCallbacks(retryMedia)
-        reconnect.reset()
-        if (CarPlatform.universal) MediaNotificationListener.removeConnectionObserver(mediaConnectionChanged)
+        MediaNotificationListener.removeConnectionObserver(mediaConnectionChanged)
         navigation.foreground(false)
         meterPanel?.foreground(false)
         status.monitor(false)
@@ -385,8 +378,7 @@ class MainActivity : Activity() {
             installedApps.filter(::isLikelyMusicApp).mapTo(mutableSetOf()) { it.component.packageName }
         } else emptySet()
         val current = currentPlayer()
-        disconnectMediaSession()
-        MediaNotificationListener.setObservedPackage(null)
+        sessions.stop()
         MediaNotificationListener.launcherVisible(false, current, musicPackages)
         super.onStop()
     }
@@ -405,17 +397,16 @@ class MainActivity : Activity() {
         }
         if (!activityStarted || currentLayoutMode == LayoutMode.MUSIC) {
             mediaPanels.forEach { it.artwork?.setImageDrawable(null) }
-            wallpaperView.setImageDrawable(null)
-            loadedWallpaperUri = null
+            wallpapers.trim()
         }
         if (!activityStarted) {
-            wallpaperLoadVersion++
             mediaPanels.forEach {
                 it.musicAppIcon?.tag = null
                 it.musicAppIcon?.setImageDrawable(null)
             }
             appIcons.clear()
-            installedApps = emptyList()
+            catalog = AppCatalog()
+            visibleApps = emptyList()
             appsDirty = true
             favoritesGrid.removeAllViews()
         }
@@ -437,6 +428,7 @@ class MainActivity : Activity() {
         pendingVehiclePhoto?.let(VehiclePhotos::cancel)
         musicPage?.release()
         appIcons.clear()
+        wallpapers.cancel()
         appLoader.shutdownNow()
         super.onDestroy()
     }
@@ -527,18 +519,6 @@ class MainActivity : Activity() {
             return
         }
         if (requestCode != WALLPAPER_REQUEST_CODE && requestCode != MUSIC_PHOTO) return
-        val readPermissionGranted =
-            data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
-        val persisted = readPermissionGranted && runCatching {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }.isSuccess
-        if (!persisted) {
-            LauncherToast.show(this, R.string.wallpaper_failed)
-            return
-        }
         if (requestCode == MUSIC_PHOTO) {
             appLoader.execute {
                 val image = decodeWallpaperBitmap(uri, 1280, 530)
@@ -549,7 +529,6 @@ class MainActivity : Activity() {
                     check(temp.renameTo(java.io.File(filesDir, "music-photo.jpg")))
                 }.isSuccess
                 mainHandler.post {
-                    if (wallpaperStore.load() != uri) releaseWallpaperPermission(uri)
                     if (isDestroyed || isFinishing) return@post
                     if (ok) {
                         profile = profile.copy(options = profile.options.with(Option.BACKGROUND, 1))
@@ -565,60 +544,8 @@ class MainActivity : Activity() {
             }
             return
         }
-        validateAndCommitWallpaper(uri)
+        wallpapers.select(uri, data.flags)
     }
-
-    private fun validateAndCommitWallpaper(uri: Uri) {
-        val previousUri = wallpaperStore.load()
-        val loadVersion = ++wallpaperLoadVersion
-        val targetWidth = resources.displayMetrics.widthPixels
-        val targetHeight = resources.displayMetrics.heightPixels
-        appLoader.execute {
-            val bitmap = decodeWallpaperBitmap(uri, targetWidth, targetHeight)
-            val color = bitmap?.let(::wallpaperAccent) ?: COLOR_ACCENT
-            mainHandler.post {
-                if (loadVersion != wallpaperLoadVersion || isFinishing || isDestroyed) {
-                    if (uri != wallpaperStore.load()) releaseWallpaperPermission(uri)
-                    return@post
-                }
-                if (bitmap == null) {
-                    if (uri != previousUri) releaseWallpaperPermission(uri)
-                    LauncherToast.show(this, R.string.wallpaper_failed)
-                    return@post
-                }
-
-                wallpaperStore.save(uri)
-                refreshWallpaper?.invoke()
-                previousUri?.takeIf { it != uri }?.let(::releaseWallpaperPermission)
-                wallpaperView.setImageBitmap(bitmap)
-                wallpaperView.visibility = View.VISIBLE
-                auroraBackgroundView.setWallpaperStyle(WallpaperSelection.AURORA)
-                auroraBackgroundView.setWallpaperActive(true)
-                loadedWallpaperUri = uri
-                photoColor = color
-                updateAppearance()
-                fadeWallpaper()
-                LauncherToast.show(this, R.string.wallpaper_selected)
-            }
-        }
-    }
-
-    private fun decodeWallpaperBitmap(uri: Uri, targetWidth: Int, targetHeight: Int): Bitmap? =
-        runCatching {
-            val source = ImageDecoder.createSource(contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                val targetSize = calculateWallpaperDecodeSize(
-                    info.size.width,
-                    info.size.height,
-                    targetWidth,
-                    targetHeight
-                )
-                if (targetSize.first != info.size.width || targetSize.second != info.size.height) {
-                    decoder.setTargetSize(targetSize.first, targetSize.second)
-                }
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-        }.getOrNull()
 
     private fun configureStatus() {
         status.motion = profile.effectiveOptions.motion
@@ -830,10 +757,10 @@ class MainActivity : Activity() {
             .setPositiveButton(R.string.desktop_import) { _, _ ->
                 val oldWallpaper = wallpaperStore.load()
                 appLoadGeneration++
-                wallpaperLoadVersion++
+                wallpapers.cancel()
                 backup.restore(this)
                 if (backup.wallpaper != WallpaperSelection.CUSTOM) {
-                    oldWallpaper?.let(::releaseWallpaperPermission)
+                    wallpapers.releaseUnused(oldWallpaper)
                 }
                 recreate()
             }.show()
@@ -892,7 +819,7 @@ class MainActivity : Activity() {
         next.save(this)
         if (rearrange) arrangePanels(classicContent as LinearLayout)
         if (statusChanged) configureStatus()
-        if (refreshMusic) musicPage?.configure(next.effectiveOptions, isNight(), true)
+        if (refreshMusic) musicPage?.configure(next.effectiveOptions, isNight(), true, next.performance)
         updateAppearance()
         if (effectsChanged) updateOutputMixVisualizerState()
     }
@@ -949,13 +876,13 @@ class MainActivity : Activity() {
             platformPrefs().edit().clear().apply()
         }
         appLoadGeneration++
-        wallpaperLoadVersion++
+        wallpapers.cancel()
         DesktopBackup(
             DesktopProfile.defaults(), emptyList(), "", WallpaperSelection.AURORA, AudioTrackStyle.LINE,
             MusicTheme.WILDERNESS, motion = true, autoHide = true, page = LayoutMode.CLASSIC,
             island = IslandBackup(IslandStyle(), IslandRule(), false), navigation = true
         ).restore(this)
-        old?.let(::releaseWallpaperPermission)
+        wallpapers.releaseUnused(old)
         recreate()
     }
 
@@ -990,11 +917,7 @@ class MainActivity : Activity() {
             }
             refreshShortcuts()
             page.close()
-        }, hiddenChanged = {
-            appsDirty = true
-            appLoadGeneration++
-            loadInstalledApps()
-        })
+        }, hiddenChanged = ::refreshVisibleApps)
         page = section(slot?.label ?: R.string.platform_hidden, R.string.platform_hint,
             slot?.icon ?: R.drawable.ic_apps, picker)
         page.show()
@@ -1134,19 +1057,18 @@ class MainActivity : Activity() {
 
     private fun refreshNavigationTarget() {
         if (!CarPlatform.universal) return
-        val amap = useAmap()
         val mapped = mappedApp(CarShortcut.NAVIGATION)
+        val amap = mapped == null || mapped.packageName == AMAP_PACKAGE
         val target = mapped?.let { resolveShortcut(CarShortcut.NAVIGATION, it) }
-        val missing = if (mapped != null) target == null else
-            appRepository.installedLaunchablePackages.isNotEmpty() &&
-                AMAP_PACKAGE !in appRepository.installedLaunchablePackages
+        val missing = if (mapped != null) target == null else defaultAmapIntent() == null
         missingNavigation = missing
         navigationButton.setText(when {
             missing -> R.string.platform_picker
             amap -> R.string.amap_open_full
             else -> R.string.platform_open
         })
-        if (missing || !amap || navigation.current == null) {
+        // A head unit can broadcast valid guidance without exposing a launchable map activity.
+        if (!amap || (missing && mapped != null) || navigation.current == null) {
             lastGuide = null
             routeTitle.text = when {
                 missing -> getString(R.string.platform_nav)
@@ -1551,7 +1473,7 @@ class MainActivity : Activity() {
 
         wallpaperOptions.forEach { (selection, _) ->
             wallpaperTiles.getValue(selection).setOnClickListener {
-                applyBuiltInWallpaper(selection)
+                wallpapers.useBuiltIn(selection)
                 refreshSelection()
                 LauncherToast.show(this, R.string.wallpaper_selected)
             }
@@ -1637,20 +1559,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun applyBuiltInWallpaper(selection: WallpaperSelection) {
-        if (selection == WallpaperSelection.CUSTOM) return
-        wallpaperStore.load()?.let(::releaseWallpaperPermission)
-        wallpaperStore.saveBuiltIn(selection)
-        updateAppearance()
-        wallpaperLoadVersion++
-        loadedWallpaperUri = null
-        wallpaperView.setImageDrawable(null)
-        wallpaperView.visibility = View.GONE
-        auroraBackgroundView.setWallpaperActive(false)
-        auroraBackgroundView.setWallpaperStyle(selection)
-        fadeWallpaper()
-    }
-
     private fun fadeWallpaper() {
         if (!profile.effectiveOptions.motion || currentLayoutMode != LayoutMode.CLASSIC) return
         val view = if (wallpaperView.visibility == View.VISIBLE) wallpaperView else auroraBackgroundView
@@ -1664,7 +1572,7 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            if (request != VEHICLE_PHOTO) addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (request == WALLPAPER_REQUEST_CODE) addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         runCatching { startActivityForResult(intent, request) }
             .recoverCatching {
@@ -1674,72 +1582,6 @@ class MainActivity : Activity() {
                 LauncherToast.show(this, if (request == VEHICLE_PHOTO) R.string.vehicle_no_picker
                     else R.string.wallpaper_failed)
             }
-    }
-
-    private fun loadWallpaperAsync(
-        showSuccess: Boolean = false,
-        showFailure: Boolean = false
-    ) {
-        val selection = wallpaperStore.loadSelection()
-        if (selection != WallpaperSelection.CUSTOM) {
-            wallpaperLoadVersion++
-            loadedWallpaperUri = null
-            wallpaperView.setImageDrawable(null)
-            wallpaperView.visibility = View.GONE
-            auroraBackgroundView.setWallpaperActive(false)
-            auroraBackgroundView.setWallpaperStyle(selection)
-            return
-        }
-        val uri = wallpaperStore.load()
-        if (uri == null) {
-            wallpaperLoadVersion++
-            loadedWallpaperUri = null
-            wallpaperView.setImageDrawable(null)
-            wallpaperView.visibility = View.GONE
-            auroraBackgroundView.setWallpaperStyle(WallpaperSelection.AURORA)
-            auroraBackgroundView.setWallpaperActive(false)
-            return
-        }
-        if (uri == loadedWallpaperUri && wallpaperView.drawable != null) {
-            if (showSuccess) LauncherToast.show(this, R.string.wallpaper_selected)
-            return
-        }
-
-        val loadVersion = ++wallpaperLoadVersion
-        val targetWidth = resources.displayMetrics.widthPixels
-        val targetHeight = resources.displayMetrics.heightPixels
-        appLoader.execute {
-            val bitmap = decodeWallpaperBitmap(uri, targetWidth, targetHeight)
-            val color = bitmap?.let(::wallpaperAccent) ?: COLOR_ACCENT
-            mainHandler.post {
-                if (loadVersion != wallpaperLoadVersion || isFinishing || isDestroyed) return@post
-                if (bitmap == null) {
-                    wallpaperView.setImageDrawable(null)
-                    wallpaperView.visibility = View.GONE
-                    auroraBackgroundView.setWallpaperStyle(WallpaperSelection.AURORA)
-                    auroraBackgroundView.setWallpaperActive(false)
-                    if (showFailure) LauncherToast.show(this, R.string.wallpaper_failed)
-                } else {
-                    wallpaperView.setImageBitmap(bitmap)
-                    wallpaperView.visibility = View.VISIBLE
-                    auroraBackgroundView.setWallpaperStyle(WallpaperSelection.AURORA)
-                    auroraBackgroundView.setWallpaperActive(true)
-                    loadedWallpaperUri = uri
-                    photoColor = color
-                    updateAppearance()
-                    if (showSuccess) LauncherToast.show(this, R.string.wallpaper_selected)
-                }
-            }
-        }
-    }
-
-    private fun releaseWallpaperPermission(uri: Uri) {
-        runCatching {
-            contentResolver.releasePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        }
     }
 
     private fun needsAudioSettings(): Boolean = CarPlatform.universal &&
@@ -1768,7 +1610,9 @@ class MainActivity : Activity() {
         val needsAudio = profile.performance != Performance.FAST &&
             (currentLayoutMode == LayoutMode.CLASSIC || musicPage?.needsAudio == true)
         if (activityStarted && artView == null && mediaPlaying && hasPermission && needsAudio) {
-            val started = outputMixVisualizer.start()
+            val sampling = if (currentLayoutMode == LayoutMode.MUSIC) profile.performance.waveCaptureMs
+                else DEFAULT_CAPTURE_MS
+            val started = outputMixVisualizer.start(sampling)
             if (!started) musicPage?.clearWaveform()
             if (!started && !audioTrackUnavailableNotified) {
                 audioTrackUnavailableNotified = true
@@ -1790,6 +1634,15 @@ class MainActivity : Activity() {
         root.addView(wallpaperView, frameParams(MATCH_PARENT, MATCH_PARENT))
         auroraBackgroundView = AuroraBackgroundView(this)
         root.addView(auroraBackgroundView, frameParams(MATCH_PARENT, MATCH_PARENT))
+
+        wallpapers = WallpaperController(this, appLoader, wallpaperStore, wallpaperView, auroraBackgroundView) { color, user ->
+            if (color != null) photoColor = color
+            updateAppearance()
+            if (user) {
+                refreshWallpaper?.invoke()
+                fadeWallpaper()
+            }
+        }
 
         foreground = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1843,9 +1696,10 @@ class MainActivity : Activity() {
             controller = { activeMediaController },
             onEffectsChanged = ::updateOutputMixVisualizerState,
             requestAudio = ::requestAudioTrackPermission,
+            onSeek = ::seekTo,
             customize = { showOptions(false) }
         )
-        page.configure(profile.effectiveOptions, isNight())
+        page.configure(profile.effectiveOptions, isNight(), performance = profile.performance)
         page.configureMediaPanelActions()
         musicPage = page
         pageContainer?.addView(page, frameParams(MATCH_PARENT, MATCH_PARENT))
@@ -2132,7 +1986,7 @@ class MainActivity : Activity() {
         actions.addView(dialogActionButton(R.string.amap_open_full, true).apply {
             setOnClickListener {
                 if (useAmap()) shortcutManager.openAmap()
-                else external(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(AMAP_PACKAGE))
+                else defaultAmapIntent()?.let(::external) ?: LauncherToast.show(this@MainActivity, R.string.setup_nav_missing)
             }
         }, linearParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(16) })
         panel.addView(actions, linearParams(MATCH_PARENT, dp(58)))
@@ -2154,15 +2008,20 @@ class MainActivity : Activity() {
         section.show()
     }
 
+    private fun acceptsAmapGuide(): Boolean {
+        val mapped = mappedApp(CarShortcut.NAVIGATION) ?: return true
+        return mapped.packageName == AMAP_PACKAGE && !missingNavigation
+    }
+
     private fun renderGuide() {
-        if (!useAmap() || missingNavigation) return
+        if (!acceptsAmapGuide()) return
         val guide = navigation.current
         if (lastGuide === guide || (guide != null && lastGuide?.copy(receivedAt = guide.receivedAt) == guide)) return
         lastGuide = guide
         if (guide == null) {
             navigationLabel.setText(R.string.dashboard_navigation_status)
             routeTitle.setText(R.string.dashboard_navigation)
-            routeHint.setText(R.string.dashboard_navigation_hint)
+            routeHint.setText(if (missingNavigation) R.string.platform_choose_nav else R.string.dashboard_navigation_hint)
         } else {
             val mode = getString(if (guide.mode == 1) R.string.nav_simulation else R.string.nav_active)
             navigationLabel.text = listOf(mode, guide.next.ifBlank { guide.current })
@@ -2173,7 +2032,7 @@ class MainActivity : Activity() {
     }
 
     private fun navigationLongPress(): Boolean {
-        if (useAmap() && !missingNavigation) showNavigationDiagnostics()
+        if (acceptsAmapGuide()) showNavigationDiagnostics()
         else chooseTarget(CarShortcut.NAVIGATION)
         return true
     }
@@ -2255,8 +2114,8 @@ class MainActivity : Activity() {
         updatePageDots()
         if (persist && ENABLE_MUSIC) layoutModeStore.save(resolvedMode)
         if (activityStarted) {
-            if (!onMusicPage && loadedWallpaperUri == null && wallpaperStore.loadSelection() == WallpaperSelection.CUSTOM) {
-                loadWallpaperAsync()
+            if (!onMusicPage && wallpaperStore.loadSelection() == WallpaperSelection.CUSTOM) {
+                wallpapers.restore()
             }
             updateMediaUi()
         }
@@ -2769,7 +2628,6 @@ class MainActivity : Activity() {
         val generation = appLoadGeneration
         appLoader.execute {
             val snapshot = runCatching { appRepository.load() }.getOrNull()
-            val launchable = appRepository.installedLaunchablePackages
             mainHandler.post {
                 loadingApps = false
                 if (!activityStarted || isFinishing || isDestroyed) return@post
@@ -2778,7 +2636,7 @@ class MainActivity : Activity() {
                     return@post
                 }
                 // Failure and incomplete boot snapshots must not replace a known-good list.
-                if (snapshot == null || launchable.isEmpty() || snapshot.isEmpty()) {
+                if (snapshot == null || !snapshot.hasLaunchers || snapshot.installed.isEmpty()) {
                     if (installedApps.isEmpty()) appCountView.setText(R.string.apps_retry)
                     if (retryScan) {
                         retryScan = false
@@ -2786,7 +2644,7 @@ class MainActivity : Activity() {
                     }
                     return@post
                 }
-                val settingsOnly = snapshot.all { it.component.packageName == ANDROID_SETTINGS_PACKAGE }
+                val settingsOnly = snapshot.installed.all { it.component.packageName == ANDROID_SETTINGS_PACKAGE }
                 if (settingsOnly && retryScan) {
                     retryScan = false
                     mainHandler.postDelayed(refreshApps, 2500L)
@@ -2794,13 +2652,10 @@ class MainActivity : Activity() {
                 } else {
                     appsDirty = false
                 }
-                installedApps = snapshot
+                catalog = snapshot
                 refreshNavigationTarget()
-                favoritesStore.loadAndReconcile(
-                    snapshot.mapTo(mutableSetOf()) { it.component.flattenToString() }, FAVORITES_LIMIT
-                )
-                appCountView.text = getString(R.string.apps_count, snapshot.size)
-                renderFavorites()
+                favoritesStore.loadAndReconcile(snapshot.components, FAVORITES_LIMIT)
+                refreshVisibleApps()
                 if (musicAppStore.follow || activeMediaController?.packageName != currentPlayer()) {
                     chooseSession()
                 } else updateMediaUi()
@@ -2808,17 +2663,24 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshVisibleApps() {
+        val hidden = if (CarPlatform.universal) platformPrefs().getStringSet("hidden", emptySet()).orEmpty()
+            else emptySet()
+        visibleApps = catalog.visible(hidden)
+        appCountView.text = getString(R.string.apps_count, visibleApps.size)
+        renderFavorites()
+    }
+
     private fun showAppDrawer(manage: Boolean = false) {
-        val appSnapshot = installedApps
+        val appSnapshot = visibleApps
         if (appSnapshot.isEmpty()) {
             LauncherToast.show(this, R.string.apps_loading)
             loadInstalledApps()
             return
         }
-        val installedComponents = appSnapshot
-            .mapTo(mutableSetOf()) { it.component.flattenToString() }
-        val originalSelection = favoritesStore.current()
-            .filter(installedComponents::contains)
+        val visible = appSnapshot.mapTo(mutableSetOf()) { it.component.flattenToString() }
+        val originalSelection = favoritesStore.current().filter(catalog.components::contains)
+        val hiddenCount = originalSelection.count { it !in visible }
         val selectedComponents = originalSelection.toCollection(linkedSetOf())
         var selectionMode = manage
         val appAdapter = AppGridAdapter(
@@ -2882,11 +2744,11 @@ class MainActivity : Activity() {
         )
 
         fun updateSelectionUi() {
-            selectionStatus.text = getString(
-                R.string.favorites_selection_count,
-                selectedComponents.size,
-                FAVORITES_LIMIT
-            )
+            selectionStatus.text = if (hiddenCount == 0) {
+                getString(R.string.favorites_selection_count, selectedComponents.size, FAVORITES_LIMIT)
+            } else {
+                getString(R.string.favorites_with_hidden, selectedComponents.size, FAVORITES_LIMIT, hiddenCount)
+            }
             cancelSelectionButton.visibility = if (selectionMode) View.VISIBLE else View.GONE
             manageFavoritesButton.text = getString(
                 if (selectionMode) R.string.save_favorites else R.string.manage_favorites
@@ -3155,7 +3017,7 @@ class MainActivity : Activity() {
 
     private fun renderFavorites() {
         favoritesGrid.removeAllViews()
-        val appsByComponent = installedApps.associateBy { it.component.flattenToString() }
+        val appsByComponent = visibleApps.associateBy { it.component.flattenToString() }
         val pinned = favoritesStore.current().mapNotNull(appsByComponent::get)
 
         repeat(FAVORITES_LIMIT) { index ->
@@ -3185,8 +3047,7 @@ class MainActivity : Activity() {
 
     private fun toggleFavorite(app: LaunchableApp) {
         val component = app.component.flattenToString()
-        val installedComponents = installedApps
-            .mapTo(mutableSetOf()) { it.component.flattenToString() }
+        val installedComponents = catalog.components
         val pinned = reconcilePinnedComponents(
             favoritesStore.current(),
             installedComponents,
@@ -3263,39 +3124,11 @@ class MainActivity : Activity() {
     }
 
     private fun connectToMediaSession() {
-        if (!activityStarted) return
-        mainHandler.removeCallbacks(retryMedia)
-        if (!hasNotificationAccess()) {
-            reconnect.reset()
-            MediaNotificationListener.setObservedPackage(null)
-            disconnectMediaSession()
-            updateMediaUi()
-            return
-        }
-        val listenerComponent = ComponentName(this, MediaNotificationListener::class.java)
-        runCatching {
-            if (!mediaSessionListenerRegistered) {
-                mediaSessionManager.addOnActiveSessionsChangedListener(
-                    activeSessionsListener,
-                    listenerComponent,
-                    mainHandler
-                )
-                mediaSessionListenerRegistered = true
-            }
-            connectToMediaController(mediaSessionManager.getActiveSessions(listenerComponent))
-            reconnect.reset()
-        }.onFailure {
-            disconnectMediaSession()
-            updateMediaUi()
-            if (CarPlatform.universal && hasNotificationAccess()) {
-                reconnect.nextDelay()?.let { mainHandler.postDelayed(retryMedia, it) }
-            }
-        }
+        if (activityStarted && mediaReady) sessions.refresh()
     }
 
     private fun connectToMediaController(controllers: List<MediaController>) {
-        if (!activityStarted || !mediaSessionListenerRegistered) return
-        sessionList.forEach { it.unregisterCallback(sessionWatcher) }
+        sessionList.forEach { runCatching { it.unregisterCallback(sessionWatcher) } }
         sessionList = controllers
         if (musicAppStore.follow) {
             controllers.forEach { it.registerCallback(sessionWatcher, mainHandler) }
@@ -3313,7 +3146,8 @@ class MainActivity : Activity() {
         }
         val selected = choosePlayer(choices, locked, follow, lastPlayer)?.let(sessionList::get)
         if (activeMediaController?.sessionToken != selected?.sessionToken) {
-            activeMediaController?.unregisterCallback(mediaControllerCallback)
+            runCatching { activeMediaController?.unregisterCallback(mediaControllerCallback) }
+            clearPlayback()
             activeMediaController = selected
             selected?.registerCallback(mediaControllerCallback, mainHandler)
         }
@@ -3323,14 +3157,13 @@ class MainActivity : Activity() {
     }
 
     private fun disconnectMediaSession() {
-        sessionList.forEach { it.unregisterCallback(sessionWatcher) }
+        sessionList.forEach { runCatching { it.unregisterCallback(sessionWatcher) } }
         sessionList = emptyList()
-        activeMediaController?.unregisterCallback(mediaControllerCallback)
+        runCatching { activeMediaController?.unregisterCallback(mediaControllerCallback) }
         activeMediaController = null
-        if (mediaSessionListenerRegistered) {
-            runCatching { mediaSessionManager.removeOnActiveSessionsChangedListener(activeSessionsListener) }
-            mediaSessionListenerRegistered = false
-        }
+        clearPlayback()
+        MediaNotificationListener.setObservedPackage(null)
+        if (activityStarted) updateMediaUi()
     }
 
     private fun updateMediaUi() {
@@ -3358,16 +3191,13 @@ class MainActivity : Activity() {
 
         val metadata = controller.metadata
         val playbackState = controller.playbackState
-        val title = metadata?.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: metadata?.getText(MediaMetadata.METADATA_KEY_TITLE)
-            ?: getString(R.string.media_unknown_title)
-        val artist = metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: metadata?.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?: getString(R.string.media_unknown_artist)
+        val track = controller.track(metadata, playbackState)
+        val title = track.title ?: getString(R.string.media_unknown_title)
+        val artist = track.artist ?: getString(R.string.media_unknown_artist)
         val artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        val lyrics = findLyrics(controller) ?: LyricsContent(
+        val lyrics = sessionLyrics.read(controller, track, metadata, playbackState?.extras) ?: LyricsContent(
             getString(R.string.media_lyrics_unavailable)
         )
         val isPlaying = playbackState?.state == PlaybackState.STATE_PLAYING
@@ -3394,16 +3224,19 @@ class MainActivity : Activity() {
             panel.audioPulse?.setPlaying(isPlaying)
         }
         mediaPlaying = isPlaying
-        rememberMediaProgress(
-            playbackState,
-            metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+        playback.sync(
+            track, metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
+            playbackState?.position ?: 0L, playbackState?.lastPositionUpdateTime ?: 0L,
+            if (isPlaying) playbackState.playbackSpeed else 0f,
+            keepPending = isPlaying || playbackState?.state == PlaybackState.STATE_PAUSED ||
+                playbackState?.state == PlaybackState.STATE_BUFFERING,
+            now = SystemClock.elapsedRealtime()
         )
         if (currentLayoutMode == LayoutMode.MUSIC) {
             musicPage?.bind(
                 source?.label ?: selectedPackage, title.toString(), artist.toString(),
                 artwork, lyrics, isPlaying, true,
-                metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
-                playbackState?.activeQueueItemId, musicSourceIcon(source)
+                track.mediaId, track.queueId, musicSourceIcon(source), track, actions
             )
         }
         refreshPlayback()
@@ -3434,8 +3267,7 @@ class MainActivity : Activity() {
             updateMusicAppBadge(panel, selected)
             panel.audioPulse?.setPlaying(false)
         }
-        mediaPlaying = false
-        rememberMediaProgress(null, 0L)
+        clearPlayback()
         if (currentLayoutMode == LayoutMode.MUSIC) {
             val source = installedApps.firstOrNull { it.component.packageName == selected }
             musicPage?.bind(
@@ -3452,57 +3284,40 @@ class MainActivity : Activity() {
         updateMediaProgressUi()
     }
 
-    /** 进度只按本地时钟推算，避免每秒向媒体会话发 binder 取 metadata/playbackState。 */
-    private fun rememberMediaProgress(state: PlaybackState?, durationMs: Long) {
-        mediaDurationMs = durationMs
-        if (state == null) {
-            mediaPositionBaseMs = 0L
-            mediaPositionTimestampMs = 0L
-            mediaPlaybackSpeed = 0f
-            return
-        }
-        mediaPositionBaseMs = state.position.coerceAtLeast(0L)
-        mediaPlaybackSpeed =
-            if (state.state == PlaybackState.STATE_PLAYING) state.playbackSpeed else 0f
-        mediaPositionTimestampMs = if (mediaPlaybackSpeed != 0f) {
-            if (state.lastPositionUpdateTime > 0L) {
-                state.lastPositionUpdateTime
-            } else {
-                SystemClock.elapsedRealtime()
-            }
-        } else {
-            0L
-        }
+    private fun clearPlayback() {
+        mediaPlaying = false
+        playback.reset()
+        sessionLyrics.clear()
+        mainHandler.removeCallbacks(mediaProgressUpdater)
     }
 
-    /** 低频校准：应对少数只更新位置、不发回调的会话。 */
-    private fun resyncMediaProgress() {
-        lastMediaResyncElapsedMs = SystemClock.elapsedRealtime()
-        val controller = activeMediaController
-        rememberMediaProgress(
-            controller?.playbackState,
-            controller?.metadata
-                ?.getLong(MediaMetadata.METADATA_KEY_DURATION)
-                ?.coerceAtLeast(0L)
-                ?: 0L
-        )
+    private fun seekTo(track: PlaybackTrack?, target: Long) {
+        val controller = activeMediaController ?: return
+        if (track == null || track != playback.track || track.session != controller.sessionToken ||
+            track != controller.track(controller.metadata, controller.playbackState)) {
+            updateMediaUi()
+            return
+        }
+        runCatching { controller.transportControls.seekTo(target) }.onSuccess {
+            playback.seek(target, SystemClock.elapsedRealtime())
+        }
+        ensureMediaProgressTicker()
+        updateMediaProgressUi()
     }
 
     private fun ensureMediaProgressTicker() {
         mainHandler.removeCallbacks(mediaProgressUpdater)
-        if (activityStarted && artView == null && mediaPlaying) mainHandler.post(mediaProgressUpdater)
+        if (activityStarted && artView == null && (mediaPlaying || playback.pending)) {
+            mainHandler.post(mediaProgressUpdater)
+        }
     }
 
     private fun updateMediaProgressUi() {
         if (artView != null) return
-        val elapsed = if (mediaPositionTimestampMs > 0L && mediaPlaybackSpeed != 0f) {
-            ((SystemClock.elapsedRealtime() - mediaPositionTimestampMs) * mediaPlaybackSpeed).toLong()
-        } else {
-            0L
-        }
-        val position = clampMediaPosition(mediaPositionBaseMs + elapsed, mediaDurationMs)
+        val position = playback.position(SystemClock.elapsedRealtime())
+        val mediaDurationMs = playback.duration
         if (currentLayoutMode == LayoutMode.MUSIC) {
-            musicPage?.progress(position, mediaDurationMs)
+            musicPage?.progress(position, mediaDurationMs, playback.rate)
             return
         }
         mediaPanels.forEach { panel ->
@@ -3617,7 +3432,7 @@ class MainActivity : Activity() {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         appearanceHour = hour
         val dark = profile.night(hour)
-        musicPage?.configure(profile.effectiveOptions, dark)
+        musicPage?.configure(profile.effectiveOptions, dark, performance = profile.performance)
         val greeting = when (hour) {
             in 5..11 -> R.string.welcome_morning
             in 12..17 -> R.string.welcome_day
@@ -3836,7 +3651,6 @@ class MainActivity : Activity() {
         const val MUSIC_SELECTOR_COLUMNS = 4
         const val MILLIS_PER_MINUTE = 60_000L
         const val MEDIA_PROGRESS_MAX = 1_000
-        const val MEDIA_PROGRESS_RESYNC_INTERVAL_MS = 10_000L
         const val DISABLED_CONTROL_ALPHA = 0.35f
         const val ENABLED_NOTIFICATION_LISTENERS_SETTING = "enabled_notification_listeners"
         const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT

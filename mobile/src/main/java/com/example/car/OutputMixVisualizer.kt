@@ -14,7 +14,10 @@ internal class OutputMixVisualizer(
     private var capture: Handler? = null
     private var visualizer: Visualizer? = null
 
-    fun start(): Boolean {
+    @Volatile private var intervalMs = DEFAULT_CAPTURE_MS
+
+    fun start(interval: Long = DEFAULT_CAPTURE_MS): Boolean {
+        intervalMs = interval
         if (capture != null) return true
         return runCatching {
             val effect = Visualizer(0)
@@ -27,13 +30,27 @@ internal class OutputMixVisualizer(
             val queue = Handler(thread.looper)
             capture = queue
             val samples = ByteArray(size)
+            // Keep at most one pending UI delivery. The consumer reads frame
+            // synchronously; slow UI frames receive the newest capture only.
+            val latest = ByteArray(size)
+            val frame = ByteArray(size)
+            var pending = false
+            val deliver = Runnable {
+                synchronized(latest) {
+                    latest.copyInto(frame)
+                    pending = false
+                }
+                if (capture === queue) onWaveform(frame)
+            }
             queue.post(object : Runnable {
                 override fun run() {
                     if (runCatching { effect.getWaveForm(samples) }.getOrNull() == Visualizer.SUCCESS) {
-                        val frame = samples.copyOf()
-                        main.post { if (capture === queue) onWaveform(frame) }
+                        synchronized(latest) {
+                            samples.copyInto(latest)
+                            if (!pending) pending = main.post(deliver)
+                        }
                     }
-                    queue.postDelayed(this, 83L)
+                    queue.postDelayed(this, intervalMs)
                 }
             })
             true

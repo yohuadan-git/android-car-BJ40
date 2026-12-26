@@ -9,13 +9,18 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** One envelope per player. Advance only on real output-mix samples. */
+/** Keep the target envelope separate from the currently displayed samples. */
 internal class WaveEnvelope {
     val peaks = FloatArray(160)
+    val displayed = FloatArray(peaks.size)
+    var displayEnergy = 0f
+        private set
     var energy = 0f
         private set
     var phase = 0f
@@ -23,22 +28,37 @@ internal class WaveEnvelope {
     var available = false
         private set
 
-    fun update(bytes: ByteArray, gain: Float) {
+    fun update(bytes: ByteArray, gain: Float, intervalMs: Long = DEFAULT_CAPTURE_MS) {
         if (bytes.isEmpty()) return
+        val interval = intervalMs.coerceIn(1, 250).toFloat() / DEFAULT_CAPTURE_MS
+        val decay = 0.78f.pow(interval)
         var total = 0f
         for (i in peaks.indices) {
             val sample = bytes[i * bytes.size / peaks.size].toInt() and 255
             val amplitude = min(1f, abs(sample - 128) * gain / 128f)
             total += amplitude
-            peaks[i] = max(peaks[i] * 0.78f, amplitude)
+            peaks[i] = max(peaks[i] * decay, amplitude)
         }
-        energy = 0.65f * energy + 0.35f * min(1f, total * 2.8f / peaks.size)
-        phase = (phase + 0.085f + 0.28f * energy) % 6.2831855f
-        available = true
+        energy += (min(1f, total * 2.8f / peaks.size) - energy) * (1f - 0.65f.pow(interval))
+        if (!available) {
+            peaks.copyInto(displayed)
+            displayEnergy = energy
+            available = true
+        }
+    }
+
+    fun advance(seconds: Float) {
+        if (!available || seconds <= 0f) return
+        val blend = 1f - exp(-seconds / 0.035f)
+        for (i in displayed.indices) displayed[i] += (peaks[i] - displayed[i]) * blend
+        displayEnergy += (energy - displayEnergy) * blend
+        phase = (phase + seconds * (1.02f + 3.36f * displayEnergy)) % WAVE_PERIOD
     }
 
     fun clear() {
         peaks.fill(0f)
+        displayed.fill(0f)
+        displayEnergy = 0f
         energy = 0f
         phase = 0f
         available = false
@@ -55,7 +75,7 @@ internal fun MusicTheme.waveColor(): Int = when (this) {
 /** Draw inside the native SeekBar, retaining its tracking, accessibility and progress range. */
 internal class WaveProgress(private val samples: WaveEnvelope) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val lines = FloatArray(samples.peaks.size * 4)
+    private val lines = FloatArray(samples.displayed.size * 4)
     private val path = Path()
 
     fun draw(canvas: Canvas, left: Float, right: Float, height: Float, played: Float,
@@ -71,10 +91,10 @@ internal class WaveProgress(private val samples: WaveEnvelope) {
             canvas.drawCircle(x, mid, if (pressed) 15f else 10f, paint)
             return
         }
-        val count = min(samples.peaks.size, ((right - left) / 4f).toInt().coerceAtLeast(2))
+        val count = min(samples.displayed.size, ((right - left) / 4f).toInt().coerceAtLeast(2))
         val step = (right - left) / (count - 1)
         val radius = height * 0.39f
-        val peaks = samples.peaks
+        val peaks = samples.displayed
         path.rewind()
         for (i in 0 until count) {
             val dx = left + i * step
@@ -123,6 +143,7 @@ internal class WaveProgress(private val samples: WaveEnvelope) {
 internal class ImmersiveWave(context: Context, private val samples: WaveEnvelope) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
+    private val shape = FloatArray(WaveShape.STEPS + 1)
     private var fill: Shader? = null
     private var tone = 0
     private var style = 0
@@ -149,20 +170,20 @@ internal class ImmersiveWave(context: Context, private val samples: WaveEnvelope
         val h = height.toFloat()
         val w = width.toFloat()
         val layers = if (style == 0) 3 else 2
-        val amplitude = 0.12f + samples.energy * 0.24f
+        val amplitude = 0.12f + samples.displayEnergy * 0.24f
         for (layer in 0 until layers) {
             val phase = samples.phase * (if (layer == 1) -1f else 1f) + layer * 1.88f
             val baseline = h * (0.51f + layer * 0.085f)
             path.rewind()
-            for (i in 0..80) {
-                val u = i / 80f
+            if (style != 2) WaveShape.layer(phase, shape)
+            for (i in shape.indices) {
+                val u = i.toFloat() / WaveShape.STEPS
                 val x = u * w
-                val sample = samples.peaks[(i * 2).coerceAtMost(samples.peaks.lastIndex)]
+                val sample = samples.displayed[(i * 2).coerceAtMost(samples.displayed.lastIndex)]
                 val y = if (style == 2) {
                     h * (0.96f - sample * (0.84f - layer * 0.35f))
                 } else {
-                    val wave = sin(u * 15f + phase) + 0.34f * sin(u * 28f + phase * 1.6f)
-                    baseline + h * (wave * amplitude - sample * 0.04f)
+                    baseline + h * (shape[i] * amplitude - sample * 0.04f)
                 }
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
@@ -192,7 +213,12 @@ internal fun previewSamples(): WaveEnvelope {
         val envelope = 0.16 + 0.84 * abs(sin(i * 0.13) * sin(i * 0.23))
         (128 + 118 * envelope * sin(i * 1.61)).toInt().toByte()
     }
-    return WaveEnvelope().apply { repeat(4) { update(data, 1f) } }
+    return WaveEnvelope().apply {
+        repeat(4) {
+            update(data, 1f)
+            advance(1f / 12)
+        }
+    }
 }
 
 internal class ProgressPreview(

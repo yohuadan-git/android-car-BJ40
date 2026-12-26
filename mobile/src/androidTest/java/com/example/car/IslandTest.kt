@@ -24,6 +24,36 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class IslandTest {
+    @Test fun malformedVisibilityRulesStayHiddenUntilReconfigured() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "test-island-rule"
+        val context = object : android.content.ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int) = app.getSharedPreferences(file, mode)
+        }
+        val prefs = context.launcherPreferences("music_island")
+        val settings = IslandSettings(context)
+        try {
+            prefs.edit().remove("mode").remove("packages").apply()
+            assertEquals(IslandRule(), settings.rule)
+            for (edit in listOf(
+                { prefs.edit().putString("mode", "UNKNOWN").putStringSet("packages", emptySet()) },
+                { prefs.edit().putInt("mode", 0) },
+                { prefs.edit().putString("mode", "EXCEPT").putInt("packages", 1) },
+                { prefs.edit().putString("mode", "EXCEPT").remove("packages") }
+            )) {
+                edit().apply()
+                assertTrue(settings.invalidRule)
+                assertFalse(settings.rule.allows("player"))
+            }
+            settings.rule = IslandRule(IslandMode.EXCEPT, setOf("maps"))
+            assertFalse(settings.invalidRule)
+            assertTrue(settings.rule.allows("player"))
+            assertFalse(settings.rule.allows("maps"))
+        } finally {
+            app.deleteSharedPreferences(file)
+        }
+    }
+
     @Test fun lyricMovesOnlyWhenOverflowingAndEnabled() {
         val inst = InstrumentationRegistry.getInstrumentation()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -96,13 +126,14 @@ class IslandTest {
                 return bitmap
             }
             val idle = frame()
-            bars.playing = true
+            bars.mode = IslandBars.Mode.CAPTURE
+            assertTrue(idle.sameAs(frame()))
             bars.sample(ByteArray(128) { 0 })
             val peak = frame()
             assertFalse(idle.sameAs(peak))
             bars.sample(ByteArray(128) { 128.toByte() })
             assertFalse(peak.sameAs(frame()))
-            bars.playing = false
+            bars.mode = IslandBars.Mode.OFF
             bars.sample(ByteArray(128) { 0 })
             assertTrue(idle.sameAs(frame()))
         }

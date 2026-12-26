@@ -43,7 +43,8 @@ internal class IslandVisibility(
         private set
 
     fun start() {
-        if (worker != null || rule.mode == IslandMode.ALL) return
+        if (worker != null || rule.mode == IslandMode.ALL ||
+            (rule.mode == IslandMode.ONLY && rule.packages.isEmpty())) return
         val thread = HandlerThread("IslandForeground", Process.THREAD_PRIORITY_BACKGROUND)
         worker = thread
         thread.start()

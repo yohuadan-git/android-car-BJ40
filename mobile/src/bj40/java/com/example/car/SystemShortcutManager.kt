@@ -17,13 +17,10 @@ internal class SystemShortcutManager(
         )
     }
 ) : SystemShortcutActions {
-    override fun openAmap() = launchIntent(
-        Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            setPackage(AMAP_PACKAGE)
-        },
-        R.string.amap
-    )
+    override fun openAmap() {
+        runCatching { intentStarter(requireNotNull(activity.defaultAmapIntent())) }
+            .onFailure { showFailure(R.string.amap) }
+    }
 
     override fun openRadio() = launchComponent(RADIO_COMPONENT, R.string.radio)
 
@@ -65,18 +62,11 @@ internal class SystemShortcutManager(
             .onFailure { showFailure(labelRes) }
     }
 
-    private fun launchIntent(intent: Intent, labelRes: Int) {
-        runCatching { intentStarter(intent) }
-            .onFailure { showFailure(labelRes) }
-    }
-
     private fun showFailure(labelRes: Int) {
         failureReporter(labelRes)
     }
 
     private companion object {
-        const val AMAP_PACKAGE = "com.autonavi.amapauto"
-
         val RADIO_COMPONENT = ComponentName(
             "com.adayo.app.radio",
             "com.adayo.app.radio.ui.activity.RadioActivity"

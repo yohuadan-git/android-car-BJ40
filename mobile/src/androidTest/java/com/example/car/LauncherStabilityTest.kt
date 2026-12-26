@@ -15,6 +15,23 @@ class LauncherStabilityTest {
     private val inlineExecutor = Executor { it.run() }
     private val component = ComponentName("sample.app", "sample.app.Player")
 
+    @Test fun hidingPlayerKeepsSourceAndItsPinWhenEditingOtherFavorites() {
+        val music = LaunchableApp(component, "Player") { null }
+        val settings = LaunchableApp(ComponentName(ANDROID_SETTINGS_PACKAGE, "Settings"), "Settings") { null }
+        val catalog = AppCatalog(listOf(music, settings), true)
+        val hidden = setOf(component.packageName, ANDROID_SETTINGS_PACKAGE)
+        assertEquals(listOf(settings), catalog.visible(hidden))
+        assertSame(music, catalog.installed.first { it.component.packageName == component.packageName })
+        val musicKey = component.flattenToString()
+        val settingsKey = settings.component.flattenToString()
+        val pinned = reconcileAppSnapshot(listOf(musicKey), catalog.components, 6)
+        val edited = togglePinnedComponent(pinned, settingsKey, 6)
+        assertEquals(listOf(musicKey, settingsKey), edited.components)
+        val visible = catalog.visible(emptySet()).associateBy { it.component.flattenToString() }
+        assertEquals(listOf(music, settings), edited.components.mapNotNull(visible::get))
+        assertTrue(togglePinnedComponent(pinned, settingsKey, 1).limitReached)
+    }
+
     @Test fun iconRequestsShareWorkAndLateResultsCannotRepopulateClearedCache() {
         val queue = ArrayDeque<Runnable>()
         val icons = LauncherIcons(Executor { queue.add(it) }, inlineExecutor)

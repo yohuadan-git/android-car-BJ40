@@ -41,12 +41,18 @@ internal fun Context.requestedLayout(): ScreenLayout {
     return ScreenLayout.entries.firstOrNull { it.name == name } ?: ScreenLayout.AUTO
 }
 
+/** Resolve the same exported, launchable component for availability checks and clicks. */
+internal fun Context.defaultAmapIntent(): Intent? = runCatching {
+    val intent = packageManager.getLaunchIntentForPackage(AMAP_PACKAGE) ?: return null
+    val target = intent.component ?: return null
+    if (target.packageName != AMAP_PACKAGE) return null
+    mappedIntent(CarShortcut.NAVIGATION, target)
+}.getOrNull()
+
 internal fun Context.shortcutSummary(slot: CarShortcut): String {
     val component = mappedApp(slot)
     if (component == null) return getString(when (slot) {
-        CarShortcut.NAVIGATION -> if (runCatching {
-            packageManager.getLaunchIntentForPackage(AMAP_PACKAGE)
-        }.getOrNull() == null) R.string.setup_nav_missing else R.string.amap
+        CarShortcut.NAVIGATION -> if (defaultAmapIntent() == null) R.string.setup_nav_missing else R.string.amap
         CarShortcut.HOME -> R.string.platform_home
         CarShortcut.SETTINGS -> R.string.platform_system_default
         else -> R.string.platform_none

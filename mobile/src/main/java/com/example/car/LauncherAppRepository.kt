@@ -31,6 +31,19 @@ internal fun shouldShowLaunchableApp(
 ): Boolean = packageName != ownPackageName &&
     (!isSystemApplication || packageName == ANDROID_SETTINGS_PACKAGE || includeSystem)
 
+/** Publish a complete scan at once. Drawer visibility never changes media or shortcut identity. */
+internal class AppCatalog(
+    val installed: List<LaunchableApp> = emptyList(),
+    val hasLaunchers: Boolean = false
+) {
+    val components: Set<String> = installed.mapTo(mutableSetOf()) { it.component.flattenToString() }
+
+    fun visible(hidden: Set<String>): List<LaunchableApp> =
+        if (hidden.isEmpty()) installed else installed.filter {
+            it.component.packageName == ANDROID_SETTINGS_PACKAGE || it.component.packageName !in hidden
+        }
+}
+
 /** 查询和启动桌面应用；调用方负责在后台线程执行 [load]. */
 internal class LauncherAppRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -38,20 +51,13 @@ internal class LauncherAppRepository(context: Context) {
     private val packageManager = context.packageManager
     private val ownPackageName = context.packageName
 
-    /** 最近一次 [load] 看到的完整可启动包名，未经显示过滤；未加载过时为空。 */
-    var installedLaunchablePackages: Set<String> = emptySet()
-        private set
-
-    fun load(): List<LaunchableApp> {
+    fun load(): AppCatalog {
         val collator = Collator.getInstance(Locale.CHINA)
         val activityList = launcherApps.getActivityList(null, Process.myUserHandle())
-        installedLaunchablePackages = activityList.mapTo(mutableSetOf()) { it.componentName.packageName }
-        val hidden = if (CarPlatform.universal) appContext.platformPrefs()
-            .getStringSet("hidden", emptySet()).orEmpty() else emptySet()
         val apps = activityList
             .asSequence()
             .filter {
-                it.componentName.packageName !in hidden && shouldShowLaunchableApp(
+                shouldShowLaunchableApp(
                     packageName = it.componentName.packageName,
                     ownPackageName = ownPackageName,
                     isSystemApplication = it.applicationInfo.flags and SYSTEM_FLAGS != 0,
@@ -70,10 +76,8 @@ internal class LauncherAppRepository(context: Context) {
         if (apps.none { it.component.packageName == ANDROID_SETTINGS_PACKAGE }) {
             loadAndroidSettingsFallback()?.let(apps::add)
         }
-        return apps
-            .asSequence()
-            .sortedWith { first, second -> collator.compare(first.label, second.label) }
-            .toList()
+        apps.sortWith { first, second -> collator.compare(first.label, second.label) }
+        return AppCatalog(apps, activityList.isNotEmpty())
     }
 
     fun launch(app: LaunchableApp) {
